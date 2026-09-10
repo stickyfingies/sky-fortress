@@ -32,6 +32,29 @@
 <button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button>
 </header>
 <main>
+<!-- The keys a phone cannot type. Every one of these is DF's own default from
+     data/init/interface.txt, and a tier-3 check reads that file and fails if the
+     two ever disagree. They live in the margin beside the game, which in
+     landscape is dead space: DF is 1280x800, so on a phone held sideways the
+     picture is limited by height and the width is going spare. All on the left,
+     within reach of the hand that is not doing the tapping. -->
+<aside id="pad" aria-label="Fortress controls">
+  <div class="pad-row">
+    <button data-bind="CURSOR_UP_Z" data-key="e" data-code="KeyE" aria-label="Up one level">Level&#9650;</button>
+    <button data-bind="CURSOR_DOWN_Z" data-key="c" data-code="KeyC" aria-label="Down one level">Level&#9660;</button>
+  </div>
+  <div class="pad-move">
+    <button data-bind="CURSOR_UP" data-key="w" data-code="KeyW" style="grid-area:u" aria-label="Move up">&#9650;</button>
+    <button data-bind="CURSOR_LEFT" data-key="a" data-code="KeyA" style="grid-area:l" aria-label="Move left">&#9664;</button>
+    <button data-bind="CURSOR_DOWN" data-key="s" data-code="KeyS" style="grid-area:d" aria-label="Move down">&#9660;</button>
+    <button data-bind="CURSOR_RIGHT" data-key="d" data-code="KeyD" style="grid-area:r" aria-label="Move right">&#9654;</button>
+  </div>
+  <div class="pad-row">
+    <button data-bind="SELECT" data-code="Enter" aria-label="Confirm">OK</button>
+    <button data-bind="LEAVESCREEN" data-code="Escape" aria-label="Back out">Back</button>
+  </div>
+  <button data-bind="D_PAUSE" data-code="Space" aria-label="Pause or unpause">Pause</button>
+</aside>
 <div id="screen" aria-label="Dwarf Fortress remote display">
 <p id="held" role="status" hidden></p>
 <div id="overlay"><span class="spinner" aria-hidden="true">☼</span><p id="overlay-text">Waking your fortress…</p><button id="resume" hidden>Reconnect</button></div>

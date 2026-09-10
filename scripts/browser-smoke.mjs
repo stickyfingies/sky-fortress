@@ -142,6 +142,7 @@ try {
   await fullscreenKeepsTheTabs(page);
   await thePageCannotScroll(page);
   if (process.env.SMOKE_BOX) await playWithAThumb(process.env.SMOKE_BOX);
+  if (process.env.SMOKE_BOX) await theKeysAPhoneCannotType(process.env.SMOKE_BOX);
 } finally { await browser.close(); }
 
 // WHAT MAKES IT AN APP ON A PHONE RATHER THAN A TAB.
@@ -317,6 +318,121 @@ async function fullscreenKeepsTheTabs(page) {
   console.log('Back out:', JSON.stringify(off));
   if (off.full) bad('the fullscreen button does not toggle back');
   if (!off.reachable) bad(`the Agent tab is unreachable even outside fullscreen: ${off.hit}`);
+}
+
+// THE KEYS A PHONE CANNOT TYPE.
+//
+// A soft keyboard has no Escape and no arrows, and DF needs both, so they are
+// buttons in the margins beside the game. Two things have to hold and they are
+// different in kind. THE MAPPING has to match the game: every button names a DF
+// action in `data-bind`, and this reads data/init/interface.txt out of the
+// container and compares -- so a rebind, or a wrong guess about which key does
+// what, fails here rather than under a thumb. THE PIPE has to work: one key is
+// pressed for real and DF is asked whether it landed, because a button that
+// sends a keysym into a closed socket looks exactly like one that works.
+async function theKeysAPhoneCannotType(box) {
+  const dfhack = argument => execFileSync('docker', ['exec', box, 'sh', '-c',
+      `cd /opt/df && ./dfhack-run ${argument} 2>&1`], {encoding:'utf8'})
+    .replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+    .filter(line => !/_S_create_c_locale/.test(line)).join('\n').trim();
+  const focus = () => dfhack(`lua 'print(reqscript("dfkit/gui").focus())'`);
+
+  // DF's own bindings, read from the game rather than remembered.
+  const text = execFileSync('docker', ['exec', box, 'cat', '/opt/df/data/init/interface.txt'],
+                            {encoding: 'utf8'});
+  const bindings = {};
+  let bind = null;
+  for (const line of text.split('\n')) {
+    const starts = line.match(/^\[BIND:([A-Z_0-9]+):/);
+    if (starts) { bind = starts[1]; bindings[bind] ??= []; continue; }
+    if (!bind) continue;
+    const key = line.match(/^\[KEY:(.)\]/);
+    if (key) { bindings[bind].push(`KEY:${key[1]}`); continue; }
+    const sym = line.match(/^\[SYM:(\d+):([^\]]+)\]/);
+    if (sym) bindings[bind].push(`SYM:${sym[1]}:${sym[2]}`);
+  }
+  const SYM_NAME = {Escape: 'ESC', Enter: 'Enter', Space: 'Space'};
+
+  const phone = await browser.newContext({viewport:{width:879,height:360},
+    hasTouch:true, isMobile:true, deviceScaleFactor:3});
+  const page = await phone.newPage();
+  try {
+    await page.goto(origin);
+    if (!process.env.DIRECT_CONTAINER) {
+      const token = (await readFile('.dev.vars','utf8')).trim().split('=')[1];
+      await page.locator('#token').fill(token);
+      await page.getByRole('button',{name:'Enter fortress'}).click();
+    }
+    await page.waitForSelector('#overlay', {state:'hidden', timeout:180000});
+    await page.waitForTimeout(3000);
+
+    const buttons = await page.evaluate(() => [...document.querySelectorAll('#pad button')]
+      .map(button => {
+        const box = button.getBoundingClientRect();
+        return {bind: button.dataset.bind, key: button.dataset.key ?? null,
+                code: button.dataset.code, label: button.getAttribute('aria-label'),
+                shown: getComputedStyle(button).display !== 'none' && box.width > 0,
+                x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2),
+                w: Math.round(box.width), h: Math.round(box.height),
+                inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+                rect: `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`};
+      }));
+    console.log(`Keys: ${buttons.length} buttons, shown ${buttons.filter(b => b.shown).length}`);
+    if (!buttons.length) { bad('there are no key buttons at all'); return; }
+    for (const button of buttons) {
+      if (!button.shown) { bad(`the ${button.label} button is not shown in landscape`); continue; }
+      // A button too small to hit is the complaint this whole thread started
+      // with, and one hanging off the edge of the screen is worse: the first
+      // draft of this rail put the left arrow half outside the viewport, which
+      // a hit test at its centre did not notice.
+      if (button.w < 24 || button.h < 28) bad(`the ${button.label} button is only ${button.w}x${button.h}`);
+      if (!button.inside) bad(`the ${button.label} button is not fully on screen (${button.rect})`);
+      const want = button.key ? `KEY:${button.key}` : `SYM:0:${SYM_NAME[button.code]}`;
+      const has = bindings[button.bind] ?? [];
+      if (!has.includes(want)) {
+        bad(`${button.label} sends ${want} but DF binds ${button.bind} to ${has.join(', ') || 'nothing'}`);
+      } else {
+        console.log(`Keys: ${button.label} -> ${want} = DF's ${button.bind}`);
+      }
+    }
+
+    // The rails must not sit on top of the game, and the game must still be hit.
+    const geometry = await page.evaluate(() => {
+      const canvas = document.querySelector('#screen canvas').getBoundingClientRect();
+      const name = node => node ? (node.id || node.dataset?.bind || node.tagName.toLowerCase()) : null;
+      return {canvas: `${Math.round(canvas.left)},${Math.round(canvas.top)} `
+                + `${Math.round(canvas.width)}x${Math.round(canvas.height)}`,
+              left: Math.round(canvas.left), right: Math.round(innerWidth - canvas.right),
+              overGame: name(document.elementFromPoint(canvas.left + canvas.width / 2,
+                                                       canvas.top + canvas.height / 2))};
+    });
+    console.log('Keys: game at', geometry.canvas, 'gap', geometry.left, '/', geometry.right);
+    if (geometry.overGame !== 'canvas') bad(`something is over the game: ${geometry.overGame}`);
+    for (const button of buttons.filter(b => b.shown)) {
+      const over = await page.evaluate(([x, y]) => {
+        const hit = document.elementFromPoint(x, y);
+        return hit ? (hit.dataset?.bind || hit.id || hit.tagName.toLowerCase()) : null;
+      }, [button.x, button.y]);
+      if (over !== button.bind) bad(`the ${button.label} button is covered by ${over}`);
+    }
+
+    // AND ONE KEY FOR REAL, end to end, with DF as the witness. Escape is the
+    // one worth spending the check on: it is the key a soft keyboard cannot
+    // produce at all, and the one a player needs to get out of anything.
+    for (let tries = 0; tries < 4 && focus() !== 'title/Default'; tries++) dfhack('dfkit/toplevel');
+    const canvas = await page.locator('#screen canvas').boundingBox();
+    await page.touchscreen.tap(canvas.x + canvas.width * 79.5 / 160,
+                               canvas.y + canvas.height * 42.5 / 66);
+    await page.waitForTimeout(1800);
+    const opened = focus();
+    console.log('Keys: tapped into', opened);
+    if (opened !== 'title/Settings') { bad(`could not open a screen to escape from (${opened})`); return; }
+    await page.locator('#pad button[data-bind=LEAVESCREEN]').tap();
+    await page.waitForTimeout(1800);
+    const closed = focus();
+    console.log('Keys: pressed Back ->', closed);
+    if (closed !== 'title/Default') bad(`the Back button did not close the screen (focus ${closed})`);
+  } finally { await phone.close(); }
 }
 
 async function playWithAThumb(box) {

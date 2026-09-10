@@ -1437,6 +1437,36 @@ WIRED -- that the page takes its height from the variable rather than from dvh.
 It says so in its own comment, because a check that cannot fail must at least
 not be mistaken for one that can.
 
+**The keys a phone cannot type.** A soft keyboard has no Escape and no arrows,
+and DF needs both -- Escape backs out of every screen, w/a/s/d move, Space
+pauses -- so they are buttons in the margin beside the game, all of them on the
+left, within reach of the hand that is not doing the tapping. The margin is
+free: DF is 1280x800 and a phone in landscape is far wider than 1.6:1, so the
+picture is limited by height and noVNC was already drawing bars either side.
+`#screen` keeps a matching inset on the right, where there are no buttons, so
+the picture stays centred on the phone -- which costs nothing, because the width
+that would free could not make a height-bound game any bigger. The rail width is
+that slack, computed rather than guessed --
+`clamp(56px, (100vw - (--app-height - 32px) * 1.6) / 2 - 8px, 132px)` -- because
+a fixed 64px wasted half the margin on a wide phone and clipped the d-pad off
+the screen edge on a narrow one. Nothing has to tell noVNC: it re-scales from a
+`ResizeObserver` on its own container, so changing `#screen`'s width is enough.
+`sendKey` is a no-op while `viewOnly`, so the agent's screen lock reaches these
+buttons without their knowing anything about it, and a press is held for the
+same `HOLD_MS` as a tap, for the same reason -- with the bonus that X's own
+auto-repeat then scrolls the map under a held thumb.
+
+Two claims, and they are different in kind, so they are checked differently.
+**The mapping** is DF's: every button carries a `data-bind` naming a DF action,
+and the tier-3 check reads `data/init/interface.txt` out of the container and
+compares, so a rebind or a wrong guess fails in CI rather than under a thumb.
+It caught the guess this feature started from -- down-a-level is `c`, not `v`.
+**The pipe** is checked by pressing Escape for real and asking DF: tap into
+`title/Settings`, press Back, and DF must say `title/Default`. Both were proved
+capable of failing, against a container with a wrong binding and a zeroed keysym
+bind-mounted over the real ones: `Move up sends KEY:q but DF binds CURSOR_UP to
+KEY:w` and `the Back button did not close the screen (focus title/Settings)`.
+
 **What is still unproven.** Everything above was measured against Chromium with
 touch emulation, not against a physical handset -- and the iOS-specific parts
 (the home-screen launch, the separate cookie jar, the selection magnifier) have

@@ -148,6 +148,59 @@ function unsnapTaps(screen, root) {
   }, true);
 }
 
+// THE KEYS A PHONE CANNOT TYPE.
+//
+// A soft keyboard has no Escape, no Enter that DF is happy with, and no arrows,
+// and DF needs all of them: Escape backs out of every screen, Space pauses, and
+// w/a/s/d move. So they are buttons, in the dead space beside the game.
+//
+// The keysym and the code come from the markup, and the markup's `data-bind`
+// names DF's own action -- a tier-3 check reads data/init/interface.txt out of
+// the container and fails if a button and the game ever disagree about which
+// key does what.
+//
+// THE PRESS IS HELD, for the same reason a tap is (see holdButtons): a press
+// and a release in one instant can fall inside a single frame and be seen as
+// nothing at all. Holding also lets X repeat the key, which is how a player
+// scrolls the map with one thumb rather than eighty taps.
+const NAMED_KEYSYM = {Escape: 0xff1b, Enter: 0xff0d, Space: 0x20};
+const heldKeys = new Map();
+
+function releaseKey(button) {
+  const held = heldKeys.get(button);
+  if (!held) return;
+  heldKeys.delete(button);
+  const wait = Math.max(0, HOLD_MS - (performance.now() - held.at));
+  setTimeout(() => rfb?.sendKey(held.keysym, held.code, false), wait);
+}
+
+function wireKeypads() {
+  for (const button of document.querySelectorAll('#pad button')) {
+    const {key, code} = button.dataset;
+    const keysym = key ? key.charCodeAt(0) : NAMED_KEYSYM[code];
+    button.addEventListener('pointerdown', event => {
+      // Or the browser makes it a click, a scroll, or a magnifier.
+      event.preventDefault();
+      // Capture means the release arrives here even if the thumb slides off,
+      // and a key that is never released is a key that runs away with the map.
+      button.setPointerCapture?.(event.pointerId);
+      if (heldKeys.has(button)) return;
+      heldKeys.set(button, {keysym, code, at: performance.now()});
+      // sendKey is a no-op while viewOnly, which is how the agent's screen lock
+      // reaches these buttons without them knowing anything about it.
+      rfb?.sendKey(keysym, code, true);
+    });
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      button.addEventListener(event, () => releaseKey(button));
+  }
+  // A tab switched away, or a connection dropped, must not leave a key down.
+  addEventListener('blur', () => [...heldKeys.keys()].forEach(releaseKey));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) [...heldKeys.keys()].forEach(releaseKey);
+  });
+}
+wireKeypads();
+
 // The page is exactly as tall as the phone can show, and not a pixel more.
 //
 // `100dvh` is the obvious way to say that and it is wrong in a standalone PWA
@@ -199,6 +252,9 @@ function connect() {
     if (latest) showLock(latest.screen);
   });
   screen.addEventListener('disconnect', () => {
+    // Nothing to send a release to any more; drop them so a reconnected
+    // session does not start with a key it thinks is already down.
+    heldKeys.clear();
     if (rfb !== screen) return;
     rfb = null;
     // Back off rather than hammering a container that may be gone, and hand

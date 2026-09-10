@@ -48,6 +48,7 @@ main{flex:1;min-height:0;position:relative}
    canvas, which is what the finger actually lands on; touch-action does not
    inherit. */
 #screen{position:absolute;inset:0;background:#060a07;touch-action:none}
+/* left/right are re-stated by the key rails below; inset:0 is the base. */
 #screen canvas{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body.tab-agent #screen{visibility:hidden}
 #agent{position:absolute;inset:0;z-index:5;overflow-y:auto;background:#0a0f0b;padding:16px;display:flex;flex-direction:column;gap:14px}
@@ -94,3 +95,35 @@ body.tab-agent #screen{visibility:hidden}
 #held{position:absolute;z-index:3;left:0;right:0;top:0;margin:0;padding:7px 12px;
   background:#3a2f12;color:#e8d9a8;border-bottom:1px solid #6b5620;
   font-size:13px;text-align:center}
+
+/* THE KEY RAIL.
+   DF is 1280x800 and a phone held sideways is far wider than 1.6:1, so the
+   picture is limited by height and the width beside it is dead space. The rail
+   lives in that space and costs the game nothing -- narrowing #screen only moves
+   bars noVNC was already drawing. It appears where there is genuinely room
+   (2:1 leaves 0.4 x height of slack) and only under a finger; a keyboard makes
+   it pointless.
+   THE WIDTH IS THE SLACK ITSELF, not a guess: viewport width, less the game at
+   its real aspect for the height that is left, halved. A fixed 64px both wasted
+   half the margin on a wide phone and clipped the d-pad off the screen edge on
+   a narrow one. --app-height rather than 100dvh for the reason in the body rule.
+   #screen keeps a matching inset on the RIGHT, where there are no buttons, so
+   the picture stays centred on the phone. That costs nothing: the width freed
+   by dropping it could not make the game any bigger, which is height-bound.
+   noVNC re-scales through a ResizeObserver on its own container, so #screen
+   changing width is enough -- nothing has to be told. */
+#pad{display:none}
+#screen{left:var(--rail,0);right:var(--rail,0)}
+@media (min-aspect-ratio: 2/1) and (pointer: coarse){
+  main{--rail:clamp(56px,calc((100vw - (var(--app-height,100dvh) - 32px) * 1.6) / 2 - 8px),132px)}
+  body:not(.tab-agent) #pad{position:absolute;left:0;top:0;bottom:0;width:var(--rail);z-index:2;
+    display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:6px;
+    padding:6px;touch-action:none;-webkit-user-select:none;user-select:none}
+  .pad-row{display:flex;gap:5px}
+  .pad-row button{flex:1;min-width:0}
+  .pad-move{display:grid;gap:5px;grid-template-areas:". u ." "l d r";grid-template-columns:repeat(3,1fr)}
+  #pad button{background:#1b2620e0;border-color:#3d4b40;color:#cfd8c8;
+    padding:6px 2px;min-height:34px;font-size:11px;line-height:1.2}
+  .pad-move button{padding:0;font-size:13px}
+  #pad button:active{background:#c9a869;border-color:#c9a869;color:#172016}
+}
