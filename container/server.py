@@ -62,6 +62,104 @@ KEEP_TURNS = 20
 PARK_GRACE = float(os.environ.get('PARK_GRACE', 600))
 
 
+async def vnc_input(allowed):
+    """Take the player's hands off the game, or give them back.
+
+    x11vnc has a remote-control channel, and `-R viewonly` stops KeyEvent and
+    PointerEvent from every connected client at once while framebuffer updates
+    keep flowing. That is the whole lock: the player keeps watching, live, and
+    cannot touch. It was worth proving rather than assuming, because the obvious
+    alternative -- parsing the RFB client stream in the proxy below and dropping
+    two message types -- is a message-boundary parser that has to stay correct
+    against every extension noVNC negotiates. Spike: EXECUTIVE-CORE.md 10.9.
+
+    Deliberately NOT the browser's `rfb.viewOnly`. The page sets that too, and
+    should, because it is instant and it stops the cursor drawing; but a page is
+    something a stale tab can be out of date about. Enforcement is here.
+    """
+    process = await asyncio.create_subprocess_exec(
+        'x11vnc', '-display', ':99', '-R', 'noviewonly' if allowed else 'viewonly',
+        env={**os.environ, 'DISPLAY': ':99'},
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    await process.wait()
+    if process.returncode != 0:
+        raise RuntimeError('x11vnc would not change the input lock')
+
+
+class Screen:
+    """Who holds the cursor.
+
+    THE SCREEN BELONGS TO WHOEVER IS AT IT, and until now that was enforced by
+    refusing to let the agent near it at all (`dfk gui`, `dfk trade open`). This
+    is the thing that replaces the refusal: one holder at a time, taken and
+    dropped explicitly, and released when the turn ends whether or not the turn
+    remembered to.
+
+    The pause is part of the lock and not a separate courtesy. A menu sequence
+    is a read-modify-write against a running simulation -- aim, then click, with
+    DF redrawing in between -- so the agent stops the world for the length of
+    it. That also makes the interruption honest: the player sees a frozen game
+    and a banner saying who has it, rather than a cursor that fights theirs.
+
+    What it restores on release is the pause state it FOUND, not `false`. A
+    player who had paused to think keeps their pause.
+    """
+
+    def __init__(self):
+        self.holder = None
+        self.reason = ''
+        self.since = None
+        self.resume_running = False   # was time running when we took it?
+        self.lock = asyncio.Lock()
+
+    def status(self):
+        return {'holder': self.holder, 'reason': self.reason, 'since': self.since}
+
+    async def take(self, holder, reason):
+        async with self.lock:
+            if self.holder:
+                raise web.HTTPConflict(
+                    text=f'The screen is already held by {self.holder}: {self.reason}')
+            # Pause FIRST, then lock input: the other order leaves a window in
+            # which the player cannot act on a game that is still moving.
+            self.resume_running = False
+            with suppress(dfhack.DFHackError):
+                state = await dfhack.probe()
+                if state['map'] and not state['paused']:
+                    await dfhack.run('lua', 'df.global.pause_state = true')
+                    self.resume_running = True
+            try:
+                await vnc_input(False)
+            except RuntimeError:
+                if self.resume_running:
+                    with suppress(dfhack.DFHackError):
+                        await dfhack.run('lua', 'df.global.pause_state = false')
+                    self.resume_running = False
+                raise web.HTTPServiceUnavailable(text='The input lock did not take.')
+            self.holder = holder
+            self.reason = reason
+            self.since = datetime.now(timezone.utc).isoformat()
+            return self.status()
+
+    async def drop(self):
+        """Give the screen back. Safe to call when nobody holds it."""
+        async with self.lock:
+            if not self.holder:
+                return False
+            # Unlock input even if the unpause fails: a player locked out of
+            # their own fortress is the worse of the two failures by a distance.
+            with suppress(RuntimeError):
+                await vnc_input(True)
+            if self.resume_running:
+                with suppress(dfhack.DFHackError):
+                    await dfhack.run('lua', 'df.global.pause_state = false')
+            self.holder = None
+            self.reason = ''
+            self.since = None
+            self.resume_running = False
+            return True
+
+
 class Game:
     def __init__(self):
         self.process = None
@@ -81,6 +179,19 @@ class Game:
                 'lastOrigin': self.last_origin, 'error': self.error,
                 'viewers': self.viewers,
                 'turns': self.turns,
+                # WHO OWNS THE CLOCK, in one word, decided in one place.
+                #
+                # D2 says real-time or paused with no in-between, and ownership
+                # follows from it: while a browser is connected the player owns
+                # `pause_state` and the agent only reads it. With nobody
+                # watching there is no player, so every pause is DF's own and
+                # the agent may drive time as hard as it likes.
+                #
+                # `dfk run` asks this rather than deciding for itself, because
+                # the alternative is announcement forensics -- telling DF's
+                # re-pause apart from a person's -- and there is no reliable
+                # way to do that. See EXECUTIVE-CORE.md 10.9.
+                'timeOwner': 'player' if self.viewers else 'agent',
                 # A turn in flight is never safe to stop, whatever the phase
                 # says. In practice a turn implies 'playing', which is not in
                 # STOPPABLE anyway; this is here so that stays true if the phase
@@ -196,6 +307,14 @@ class Game:
             self.turns += 1
 
     async def turn_finished(self):
+        # THE LOCK'S LIFETIME IS THE TURN, and this is why it is enforced here
+        # rather than trusted to the turn: a turn that dies mid-sequence -- a
+        # crash, a timeout, a killed container -- would otherwise leave the
+        # player locked out of their own fortress with the game paused and
+        # nothing left running that knows to let go.
+        with suppress(Exception):
+            if await screen.drop():
+                print('screen: released a lock the turn left behind', flush=True)
         async with self.lock:
             self.turns = max(0, self.turns - 1)
             self.maybe_park()
@@ -251,6 +370,7 @@ class Game:
 
 
 game = Game()
+screen = Screen()
 
 
 # -- turns ---------------------------------------------------------------
@@ -446,7 +566,34 @@ async def focus_game():
 
 
 async def status(request):
-    return web.json_response(game.status(), headers={'Cache-Control': 'no-store'})
+    return web.json_response({**game.status(), 'screen': screen.status()},
+                             headers={'Cache-Control': 'no-store'})
+
+
+def from_inside(request):
+    """The screen lock is taken from inside the container, never from a tab.
+
+    `dfk` reaches this over loopback; the Worker's requests arrive on the
+    container's own interface and do not. Without this a stale browser tab
+    could drop the lock out from under a turn that is mid-menu -- which is the
+    exact collision the lock exists to prevent, arriving through the door
+    marked "safety feature".
+    """
+    if request.remote not in ('127.0.0.1', '::1'):
+        raise web.HTTPForbidden(text='The screen lock is held from inside the container.')
+
+
+async def take_screen(request):
+    from_inside(request)
+    body = await request.json() if request.can_read_body else {}
+    reason = str(body.get('reason', '')).strip()[:200] or 'driving the interface'
+    return web.json_response(await screen.take('agent', reason))
+
+
+async def drop_screen(request):
+    from_inside(request)
+    held = await screen.drop()
+    return web.json_response({'released': held, **screen.status()})
 
 
 async def start(request):
@@ -660,6 +807,8 @@ app.add_routes([web.get('/', home), web.get('/api/status', status),
                 web.post('/api/start', start), web.post('/api/backup', retry_backup),
                 web.post('/api/save', save_game), web.post('/api/turn', start_turn),
                 web.get('/api/turns', list_turns),
+                web.post('/api/screen/take', take_screen),
+                web.post('/api/screen/drop', drop_screen),
                 web.get('/api/turns/{session}/log', turn_log),
                 web.get('/websockify', websocket)])
 app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)

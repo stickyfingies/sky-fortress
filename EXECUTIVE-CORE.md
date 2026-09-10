@@ -169,6 +169,12 @@ smaller than it first looks: it holds the *cursor and the screen stack* for the
 duration of one menu sequence, against a human, while the simulation is stopped.
 Queue the player's input and say so on the bar; do not drop it.
 
+> **Amended by §10.9, and it is the queueing that was wrong.** A click is
+> recorded against the screen that was in front of the player when they made it;
+> replaying it onto whatever the agent left behind manufactures an intent and
+> attributes it to them. The input is dropped, and the banner says so. The lock
+> itself also did not end up in this proxy — x11vnc has it.
+
 ### 2.4 The privilege boundary has no analogue yet
 
 Two `/opt` invariants are Tier 0 tests because both have already failed:
@@ -1046,3 +1052,95 @@ mid-turn is now in a fight with the agent, and the agent wins. The old code lost
 that fight silently, so this is not a regression; it is the pause question made
 concrete. Step 10's protocol has to say who holds `pause_state` and how `run`
 tells DF's re-pause apart from the player's, because `run` now contests it.
+
+### 10.9 What step 10 settled
+
+**The lock is x11vnc's, not ours.** The obvious implementation was to parse the
+RFB client stream in `server.py`'s proxy and drop `KeyEvent` and `PointerEvent`
+while passing `FramebufferUpdateRequest` — a message-boundary parser that has to
+stay correct against every extension noVNC negotiates, in the one code path
+between the player and their game. x11vnc already has the feature: `-R viewonly`
+toggles input for every connected client at once, over its remote-control
+channel, and it was worth proving rather than assuming. The spike drove a real
+RFB client against a real DF and asked *the game* where its mouse was:
+
+| | |
+|---|---|
+| input open | pointer moves — `30,19` |
+| `-R viewonly` | the **same live client** cannot move it — `30,19 -> 30,19` |
+| while locked | a full framebuffer request is still answered — 4,096,016 bytes |
+| `-R noviewonly` | the same live client has its input back — `30,19 -> 110,49` |
+
+Both directions on one connection, because a lock that cannot be lifted is a
+fortress the player never gets back. The first attempt appeared to fail that
+last row; the cause was the test client, which stopped draining its socket and
+was dropped by x11vnc. Worth recording, because it is a real property of the
+protocol: **a VNC client that stops reading stops being a client.**
+
+**Drop the player's input; do not queue it — §2.3 is amended.** That section
+said to queue it and say so on the bar. It is wrong, and for the reason this
+document keeps returning to: a click is recorded against *the screen that was in
+front of the player when they made it*. Replaying it onto whatever the agent
+left behind is not preserving their intent, it is manufacturing a different one
+and attributing it to them. What survives from §2.3 is the visibility half — the
+banner comes from the server's lock state, and the page polls once a second
+while a turn is running so it lands with the freeze rather than fifteen seconds
+after it.
+
+**The page's `rfb.viewOnly` is a courtesy, and the container is the boundary.**
+The page sets it, because it is instant and it stops noVNC drawing a cursor that
+does nothing. It is not the lock. A tab can be stale, backgrounded, or simply
+wrong, and enforcement never leaves the container. `/api/screen/take|drop` is
+loopback-only for the same reason in the other direction: a browser tab that
+could drop the lock could drop it mid-sequence, which is the exact collision the
+lock exists to prevent, arriving through the door marked "safety feature".
+
+**The lock's lifetime is the turn, and `turn_finished` enforces it.** A turn that
+dies mid-sequence — crash, timeout, killed container — would otherwise leave the
+player locked out of their own fortress, with the game paused and nothing left
+running that knows to let go. So the release is in the same place that counts
+the turn down, and it runs whether or not the turn remembered to.
+
+**Who owns the clock is one word, decided in one place.** §10.8 asked how `dfk
+run` could tell DF's re-pause from the player's. It cannot, and it does not have
+to: D2's ownership rule answers it without forensics. `Game.status` publishes
+`timeOwner` — `player` while any browser is connected, `agent` otherwise — and
+`dfk run` asks. Under `agent` it behaves as it always has: close the menus,
+fast-forward, unpause, insist through DF's re-pauses, pause at the end. Under
+`player` it does none of those things. It watches, and reports what the player's
+fortress did in the meantime.
+
+It re-asks every three seconds rather than deciding once, because a tab can open
+or close in the middle of a run; the regime is a property of the moment, not of
+the invocation.
+
+**The end-of-run pause was the one that would have bitten first.** Every `dfk
+run` ended by pausing the game — correct for an unattended fortress, which
+otherwise drifts and bills, and simply wrong with a person at the screen: their
+game would stop dead every time the agent took a turn, with no explanation. It
+now hangs off the same flag as the rest.
+
+And under `player`, a paused game is no longer waited out for the full window.
+Thirty stalled samples is about ten seconds, and everything after that is
+minutes spent to learn something already true. The verb exits **4** — its own
+status, so a caller can tell *"your fortress is frozen"* from *"a person is
+holding it"* — and says so in words: `NO TIME PASSED, AND THAT WAS NOT THE
+AGENT'S CALL`.
+
+**And the test that proved the wrong thing first.** The tier-2 check for the
+co-play regime stands up a stub server saying `timeOwner: player`, then runs
+`dfk run` against the live fort. Written with aiohttp, on the test's own event
+loop, it passed — while proving the opposite of what it claimed. Every verb in
+that file is a blocking `subprocess.run`, so the loop is frozen for the whole
+call and the stub cannot answer the request `dfk` makes: the query timed out,
+`dfk` fell back to *nobody is watching*, and three checks written to catch the
+co-play regime exercised the solo one. It surfaced only because the assertions
+were about `pause_state` rather than about the verb's own output — the game
+disagreed with the test. The stub now runs in a thread. Anything a blocking
+subprocess has to reach cannot share a loop with it.
+
+**What is still gated.** `dfk gui` and `dfk trade open|request|goods` still
+refuse. The lock they were waiting for exists now, but the question the P0 spike
+was actually asked — whether `xdotool` plus `gui.click_here()` can *drive* a DF
+menu under x11vnc — is a different question from whether the player's hands can
+be taken off it, and only the second one has been answered. That is step 11.

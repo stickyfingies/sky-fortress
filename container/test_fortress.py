@@ -26,7 +26,8 @@ Needs a fixture: FIXTURE=/path/to/save.tar.gz inside the container, holding one
 save folder. It fails loudly without one rather than skipping -- a test that
 quietly does nothing is the failure this project exists to avoid.
 """
-import asyncio, grp, json, os, re, shutil, stat as statmod, subprocess, sys, tarfile
+import asyncio, grp, json, os, re, shutil, stat as statmod, subprocess, sys, tarfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from aiohttp import web
 
@@ -49,9 +50,45 @@ def dfk(*args):
     return dfk_full(*args)[1]
 
 
-def dfk_full(*args):
-    out = subprocess.run([DFK, *args], capture_output=True, text=True, timeout=120)
+def dfk_full(*args, server=None, timeout=120):
+    environment = {**os.environ, 'DFK_SERVER': server} if server else None
+    out = subprocess.run([DFK, *args], capture_output=True, text=True,
+                         timeout=timeout, env=environment)
     return out.returncode, re.sub(r'\x1b\[[0-9;]*m', '', out.stdout + out.stderr)
+
+
+def clock_owner_stub(owner):
+    """A stand-in for the server, saying only who owns the clock.
+
+    The real answer comes from server.py counting viewers, which tier 1 checks
+    against a real WebSocket. What is checked HERE is the half tier 1 has no
+    fortress for: that `dfk run` behaves differently depending on the answer,
+    against a live fort where the difference is visible in pause_state.
+
+    In a THREAD, and not on this file's event loop, which is the whole reason
+    the first version of this test passed while proving nothing. Every verb here
+    is a blocking `subprocess.run`, so an aiohttp stub sharing the loop cannot
+    answer while `dfk` is the thing asking: the request timed out, `dfk` fell
+    back to "nobody is watching", and three checks written to catch the co-play
+    regime quietly exercised the solo one instead.
+    """
+    state = {'timeOwner': owner}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(state).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 8099), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return state, server
 
 
 async def stub_r2():
@@ -245,7 +282,12 @@ async def main():
         stubbed = dfhack.strip(await dfhack.run('dfkit/unpause'))
         check('the stub is what unpause resolves to now', 'STUBBED' in stubbed, stubbed[:80])
         dfk('raw', 'dfkit/pause')
-        code, text = dfk_full('run', '1')
+        # A run that can never advance waits out its whole window before saying
+        # so -- ~260 samples, a little over two minutes -- because giving up
+        # early on a fortress that is merely slow would be its own lie. That is
+        # the behaviour under test, so allow for it rather than timing out here
+        # and blaming the verb.
+        code, text = dfk_full('run', '1', timeout=300)
         check('dfk run reports failure when no time passes',
               code != 0 and 'TIME DID NOT PASS' in text, f'rc={code}: {text.strip()[:160]}')
     finally:
@@ -254,6 +296,66 @@ async def main():
         shutil.rmtree(front, ignore_errors=True)
     check('the real unpause came back',
           'STUBBED' not in dfhack.strip(await dfhack.run('dfkit/unpause')))
+    dfk('raw', 'dfkit/pause')
+
+    # 2f. THE CLOCK BELONGS TO WHOEVER IS WATCHING.
+    #
+    # Everything above ran with no server answering, which is the agent-alone
+    # regime: `dfk run` closes menus, fast-forwards, insists through DF's
+    # re-pauses and leaves the fortress paused. With a player connected every
+    # one of those is an act against someone else's game. The difference is not
+    # a flag to be read back -- it is whether pause_state is where the player
+    # left it when the verb returns.
+    state, stub = clock_owner_stub('player')
+    STUB = 'http://127.0.0.1:8099'
+    try:
+        async def paused():
+            return (await dfhack.probe())['paused']
+
+        async def fps():
+            return dfhack.strip(await dfhack.run('lua', 'print("@@" .. df.global.enabler.fps)'))
+
+        # (a) The player has paused to think. The agent must not start their
+        #     fortress again -- and must not pretend that it did.
+        dfk('raw', 'dfkit/pause')
+        code, text = dfk_full('run', '1', server=STUB, timeout=180)
+        check('with a player watching, a paused game is left paused',
+              await paused() is True, f'rc={code}')
+        check('and the verb says plainly that nothing happened',
+              code == 4 and 'NO TIME PASSED' in text, f'rc={code}: {text.strip()[:150]}')
+        check('and it says whose call that was', 'the clock is theirs' in text,
+              [l for l in text.splitlines() if 'clock' in l][:1])
+
+        # (b) The player is playing. Time passes on its own, the agent watches
+        #     it pass -- and the fortress is still RUNNING when the verb
+        #     returns. The old code paused at the end of every run, which is
+        #     the version of this that a player would have met first: the game
+        #     stops dead each time the agent takes a turn.
+        dfk('raw', 'dfkit/unpause')
+        speed = await fps()
+        code, text = dfk_full('run', '1', server=STUB, timeout=300)
+        check('with a player watching, time still passes',
+              code == 0 and 'Advanced' in text, f'rc={code}: {text.strip().splitlines()[:1]}')
+        # DF can re-pause itself on an announcement inside that game day, and
+        # under this regime the agent is right to leave it paused -- the player
+        # is the one who unpauses. So the claim is the narrower true one: if the
+        # run was not cut short, the game is still running.
+        stalled = 'Advanced only' in text
+        check('THE FORTRESS IS NOT PAUSED OUT FROM UNDER THE PLAYER',
+              stalled or (await paused()) is False,
+              'DF re-paused itself mid-run; not the agent' if stalled else '')
+        check('and the game speed was never touched', await fps() == speed, f'{speed}')
+
+        # (c) Nobody is watching, so the agent may drive -- including the pause
+        #     at the end, which is right when it is nobody's game but its own.
+        state['timeOwner'] = 'agent'
+        dfk('raw', 'dfkit/unpause')
+        code, text = dfk_full('run', '1', server=STUB, timeout=300)
+        check('alone, the agent advances the clock as before',
+              code == 0 and 'Advanced' in text, f'rc={code}: {text.strip().splitlines()[:1]}')
+        check('alone, the fortress is left paused', await paused() is True)
+    finally:
+        stub.shutdown()
     dfk('raw', 'dfkit/pause')
 
     # 2e. `dfk cancel` edits the job list by hand, so what it REFUSES matters

@@ -70,6 +70,88 @@ run_lua() {  # run_lua <script> [args...]
 
 TICKS_PER_DAY=1200
 
+# The server, and the two things only it knows: whether a person is watching,
+# and who is holding the screen. With no server answering -- a bare DF, which is
+# what the tier-2 test drives -- every answer falls back to "the agent is
+# alone", because that is exactly the situation.
+SERVER=${DFK_SERVER:-http://127.0.0.1:8080}
+
+server_field() {  # server_field <dotted key> <default>
+    local value
+    value=$(python3 -c '
+import json, sys, urllib.request
+try:
+    state = json.load(urllib.request.urlopen(sys.argv[1].rstrip("/") + "/api/status", timeout=5))
+except Exception:
+    sys.exit(1)
+value = state
+for part in sys.argv[2].split("."):
+    value = (value or {}).get(part)
+print("" if value is None else value)
+' "$SERVER" "$1" 2>/dev/null) || value=''
+    printf '%s\n' "${value:-$2}"
+}
+
+# WHO OWNS THE CLOCK right now: `player` while a browser is connected, `agent`
+# otherwise. The server decides it (server.py, Game.status) and this never does,
+# because the only alternative is guessing from inside the game whether a pause
+# came from DF or from a person, and there is no honest way to do that.
+time_owner() { server_field timeOwner agent; }
+
+# Take the screen, or give it back. The server pauses the game and locks every
+# connected browser out of the input while a sequence runs -- see server.py's
+# Screen. Nothing in AGENT.md offers this yet: the screen verbs are still gated
+# (below), and this is the lock they will come off behind.
+cmd_screen() {
+    case "${1:-status}" in
+      take) shift
+            server_post /api/screen/take "${*:-driving the interface}" \
+              && echo "The screen is yours. The game is PAUSED and the player cannot type." ;;
+      drop) shift
+            server_post /api/screen/drop '' \
+              && echo "The screen is back with the player, and time is as you found it." ;;
+      status) local who; who=$(server_field screen.holder none)
+            [ "$who" = none ] && echo "SCREEN: free" \
+                              || echo "SCREEN: held by $who -- $(server_field screen.reason '')" ;;
+      *) echo "usage: dfk screen take [why] | drop | status" >&2; return 2 ;;
+    esac
+}
+
+server_post() {  # server_post <path> <reason>
+    local out
+    out=$(python3 -c '
+import json, sys, urllib.request
+body = json.dumps({"reason": sys.argv[3]}).encode()
+request = urllib.request.Request(sys.argv[1].rstrip("/") + sys.argv[2], data=body,
+                                 headers={"Content-Type": "application/json"}, method="POST")
+try:
+    print(urllib.request.urlopen(request, timeout=15).read().decode())
+except Exception as error:
+    body = getattr(error, "read", lambda: b"")().decode().strip()
+    print(body or error, file=sys.stderr)
+    sys.exit(1)
+' "$SERVER" "$1" "$2" 2>&1) || {
+        echo "ERROR: the screen lock did not move: $out" >&2
+        echo "  Nothing was taken or released. Do NOT drive the interface." >&2
+        return 1
+    }
+    return 0
+}
+
+# The two halves of driving time, so that every place that starts or stops
+# doing it is the same code. Both write `driving`, which is cmd_run's local:
+# bash scopes dynamically, and one flag read in four places beats four copies
+# of the condition.
+take_the_clock() {
+    run_lua dfkit/fastforward "${PLAY_FPS:-300}" >/dev/null
+    run_lua dfkit/unpause >/dev/null || return 1
+    driving=1
+}
+give_the_clock_back() {   # leave the speed as a player would want to find it
+    run_lua dfkit/fastforward 100 >/dev/null
+    driving=0
+}
+
 cmd_run() {   # advance N game days
     local days="${1:-1}"
     case "$days" in ''|*[!0-9]*) echo "usage: dfk run <days>" >&2; return 2;; esac
@@ -77,18 +159,33 @@ cmd_run() {   # advance N game days
     # into the active fortress's state, so a late check still leaves one
     # fortress's work recorded as another's.
     require_site || return 1
-    local start target now waited prev
+    local start target now waited prev owner driving stalled
     start=$(run_lua dfkit/tick) || return 1
     [ "$start" = "-1" ] && { echo "ERROR: no fortress loaded" >&2; return 1; }
     target=$(( start + days * TICKS_PER_DAY ))
-    # DF freezes while any menu/sheet/alert is on top, so a run launched from
-    # inside a GUI never ticks even with pause_state false. Get back to the map.
-    for _ in 1 2 3; do
-        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
-        [ "$f" = "dwarfmode/Default" ] && break
-        run_lua dfkit/toplevel >/dev/null 2>&1
-        sleep 0.4
-    done
+    # THIS VERB HAS TWO REGIMES, and which one it is in is not its decision.
+    #
+    # Alone, it drives time: close the menus, fast-forward, unpause, insist, and
+    # pause again at the end. With a person watching, every one of those is an
+    # act against someone else's game -- closing the menu they have open, taking
+    # a pause they chose, and (worst, because it is silent) leaving the fortress
+    # frozen when the turn ends. So with a viewer connected it only WATCHES, and
+    # reports what the player's fortress did in the meantime.
+    #
+    # This is D2 -- real time or paused, no in-between -- with the ownership
+    # that falls out of it: while a browser is connected the player owns
+    # pause_state. See EXECUTIVE-CORE.md 1 and 10.9.
+    owner=$(time_owner); driving=0
+    if [ "$owner" = agent ]; then
+        # DF freezes while any menu/sheet/alert is on top, so a run launched from
+        # inside a GUI never ticks even with pause_state false. Get back to the map.
+        for _ in 1 2 3; do
+            f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+            [ "$f" = "dwarfmode/Default" ] && break
+            run_lua dfkit/toplevel >/dev/null 2>&1
+            sleep 0.4
+        done
+    fi
     # Do NOT truncate the feed: other readers (the narrator) track offsets into
     # it. Remember where we started instead.
     local feed; feed=$(fortpath state/jobfeed.txt) || return 1
@@ -96,9 +193,8 @@ cmd_run() {   # advance N game days
     chmod 666 "$feed" 2>/dev/null || true
     feed_start=$(wc -l < "$feed" 2>/dev/null || echo 0)
     run_lua dfkit/jobwatch >/dev/null 2>&1     # baseline snapshot
-    run_lua dfkit/fastforward "${PLAY_FPS:-300}" >/dev/null
-    run_lua dfkit/unpause >/dev/null || return 1
-    waited=0; prev=$start
+    if [ "$owner" = agent ]; then take_the_clock || return 1; fi
+    waited=0; prev=$start; stalled=0
     while [ "$waited" -lt $(( days * 60 + 200 )) ]; do
         # sample as fast as the RPC allows; at 300fps a game day is ~4s, so this
         # catches dwarves picking up and finishing work instead of flying past it
@@ -106,6 +202,14 @@ cmd_run() {   # advance N game days
         sleep 0.3; waited=$(( waited + 1 ))
         now=$(run_lua dfkit/tick) || return 1
         [ "$now" -ge "$target" ] && break
+        # A player can open the tab in the middle of a run, and a player can
+        # close it. Re-ask every three seconds rather than deciding once at the
+        # top: the regime is a property of the moment, not of the invocation.
+        if [ $(( waited % 10 )) -eq 0 ]; then
+            owner=$(time_owner)
+            [ "$owner" = agent ] && [ "$driving" = 0 ] && take_the_clock
+            [ "$owner" = player ] && [ "$driving" = 1 ] && give_the_clock_back
+        fi
         # DF RE-PAUSES ITSELF, and unpausing once is not enough. Any
         # announcement does it -- and a fortress that has just been loaded
         # always has one waiting: "You have arrived", the weather clearing, a
@@ -115,11 +219,32 @@ cmd_run() {   # advance N game days
         # real play session looked like in the source harness's own logs. If
         # the clock has not moved since the last sample, the game is paused
         # again -- so unpause it again.
-        [ "$now" = "$prev" ] && run_lua dfkit/unpause >/dev/null 2>&1
+        #
+        # Only while the agent owns the clock. Insisting against a PERSON is the
+        # bug this would otherwise be: the player pauses to read a combat log,
+        # and a turn quietly starts their fortress again, once every 300ms, for
+        # the length of the run.
+        if [ "$now" != "$prev" ]; then
+            stalled=0
+        elif [ "$driving" = 1 ]; then
+            run_lua dfkit/unpause >/dev/null 2>&1
+        else
+            # Waiting out the whole window against a game the player has paused
+            # spends minutes to learn in the end what was already true after ten
+            # seconds. Say so early instead.
+            stalled=$(( stalled + 1 ))
+            [ "$stalled" -ge 30 ] && break
+        fi
         prev=$now
     done
-    run_lua dfkit/pause >/dev/null
-    run_lua dfkit/fastforward 100 >/dev/null
+    # Give the fortress back the way a player expects to find it. Pausing at the
+    # end is right when nobody is watching -- an unattended fort that keeps
+    # running drifts and bills -- and simply wrong when someone is, which is why
+    # it hangs off the same flag as everything else.
+    if [ "$driving" = 1 ]; then
+        run_lua dfkit/pause >/dev/null
+        give_the_clock_back
+    fi
     now=$(run_lua dfkit/tick)
     # Report the time that PASSED, not the time that was asked for. These come
     # apart: a run has returned "Advanced 1 day(s)" having moved a single tick,
@@ -129,6 +254,18 @@ cmd_run() {   # advance N game days
     local got=$(( moved / TICKS_PER_DAY ))
     if [ "$moved" -ge $(( days * TICKS_PER_DAY )) ]; then
         echo "Advanced $days day(s).  [tick $start -> $now]"
+    elif [ "$moved" -le 2 ] && [ "$owner" = player ]; then
+        # Not a fault, and it must not read as one: the player is at the game
+        # and it is paused, so the agent is doing exactly the right thing by
+        # leaving it that way. Still an outcome and not a success -- nothing
+        # happened -- so it still exits non-zero, with its own status so a
+        # caller can tell "your fortress is frozen" from "someone is holding it".
+        echo "NO TIME PASSED, AND THAT WAS NOT THE AGENT'S CALL. Asked for" \
+             "$days day(s); the fortress moved $moved tick(s) [$start -> $now]." >&2
+        echo "A player is connected, so the clock is theirs -- the game is" \
+             "paused and nothing here will unpause it." >&2
+        echo "Nothing your dwarves might have done in that time has happened." >&2
+        return 4
     elif [ "$moved" -le 2 ]; then
         echo "TIME DID NOT PASS. Asked for $days day(s); the fortress moved" \
              "$moved tick(s) [$start -> $now]." >&2
@@ -283,17 +420,20 @@ cmd_pending() {
 # turn decides to open the trade screen -- and there is nothing yet that decides
 # which of them holds the cursor.
 #
-# So they refuse. The cursor lock and the pause protocol are the next piece of
-# work; until they land, a screen verb that half-works is worse than one that
-# says no, because it fails in a way neither the player nor the agent can see.
+# The lock they were waiting for now exists -- `dfk screen take` pauses the game
+# and locks every connected browser out of the input (server.py's Screen). What
+# does NOT exist yet is the other half: whether `xdotool` plus
+# `gui.click_here()` can actually drive a DF menu under x11vnc has never been
+# tested, and a screen verb that half-works is worse than one that says no,
+# because it fails in a way neither the player nor the agent can see.
 #
 # This is not a boundary. The agent has bash and can call `dfkit/guipoke`
 # itself. It is honest advertising: AGENT.md does not offer these, and this is
 # what a turn meets if it reaches for one anyway.
 screen_gated() {
     echo "ERROR: \`$*\` drives DF's own interface, and this harness cannot do" >&2
-    echo "  that yet: the game is on someone's screen, and nothing decides who" >&2
-    echo "  holds the cursor. It did NOT happen." >&2
+    echo "  that yet: taking the screen works, but nothing here can be trusted" >&2
+    echo "  to press a control once it has it. It did NOT happen." >&2
     echo "  Everything that reads or designates through the structs still works" >&2
     echo "  -- dig, build, chop, apply, look, stuck, audit, run." >&2
     return 3
@@ -541,6 +681,7 @@ case "${1:-help}" in
     dwarves)  shift; run_lua dfkit/dwarves ;;
     events)   shift; run_lua dfkit/events "$@" ;;
     run)      shift; cmd_run "$@" ;;
+    screen)   shift; cmd_screen "$@" ;;
     pause)    shift; run_lua dfkit/pause ;;
     top)      shift; run_lua dfkit/toplevel ;;
     delta)    shift; run_lua dfkit/delta "$@" ;;

@@ -5,9 +5,13 @@ without a fortress -- notably that a save which cannot be confirmed leaves DF
 running instead of killing it. See README for the docker command; a DF or
 DFHack version bump should be treated as suspect until this passes.
 """
-import asyncio, json, sys
+import asyncio, json, re, struct, sys
 from pathlib import Path
 import aiohttp
+import contextlib
+
+sys.path.insert(0, '/app')
+import dfhack
 
 BASE = 'http://127.0.0.1:8080'
 fails = []
@@ -22,6 +26,53 @@ def check(name, ok, detail=''):
 async def status(session):
     async with session.get(BASE + '/api/status') as r:
         return await r.json()
+
+
+async def rfb_client(session):
+    """A real VNC client over the page's own WebSocket, handshake and all.
+
+    The screen lock is not a flag to be asserted -- it is a claim that a
+    connected client's input stops reaching the game. So this speaks RFB
+    through /websockify, exactly as the browser does, and the check that
+    follows asks DF where its mouse is.
+    """
+    ws = await session.ws_connect(BASE + '/websockify', protocols=('binary',))
+    buffer = bytearray()
+
+    async def read(count):
+        while len(buffer) < count:
+            message = await asyncio.wait_for(ws.receive(), timeout=15)
+            if message.type is not aiohttp.WSMsgType.BINARY:
+                raise RuntimeError(f'screen socket closed: {message.type}')
+            buffer.extend(message.data)
+        out = bytes(buffer[:count])
+        del buffer[:count]
+        return out
+
+    await read(12)                       # server version
+    await ws.send_bytes(b'RFB 003.008\n')
+    count = (await read(1))[0]
+    await read(count)                    # security types
+    await ws.send_bytes(bytes([1]))      # None
+    await read(4)                        # security result
+    await ws.send_bytes(bytes([1]))      # shared
+    head = await read(24)
+    await read(int.from_bytes(head[20:24], 'big'))
+    width, height = int.from_bytes(head[:2], 'big'), int.from_bytes(head[2:4], 'big')
+    return ws, read, width, height
+
+
+async def mouse_at():
+    """Where the GAME thinks the pointer is. The instrument that cannot lie
+    about the lock, because it is on the far side of it."""
+    output = await dfhack.run('lua', 'print("@@" .. df.global.gps.mouse_x .. "," .. df.global.gps.mouse_y)')
+    found = re.search(r'@@(-?\d+,-?\d+)', dfhack.strip(output))
+    return found.group(1) if found else 'unreadable'
+
+
+async def point_at(ws, x, y):
+    await ws.send_bytes(struct.pack('>BBHH', 5, 0, x, y))
+    await asyncio.sleep(1.5)
 
 
 async def main():
@@ -92,6 +143,66 @@ async def main():
         await ws2.close()
         await asyncio.sleep(0.5)
         check('closing one tab leaves the other counted', (await status(session))['viewers'] == 1)
+
+        # 5b. THE SCREEN LOCK. The one thing that has to be true is that a
+        #     player connected right now cannot touch the game while the agent
+        #     holds it -- so this drives a real RFB client and asks DF.
+        viewer, read, width, height = await rfb_client(session)
+        await asyncio.sleep(0.5)
+
+        async def moves(x, y):
+            before = await mouse_at()
+            await point_at(viewer, x, y)
+            return before, await mouse_at()
+
+        before, after = await moves(240, 240)
+        check('a connected client can move the pointer before the lock',
+              before != after, f'{before} -> {after}')
+        check('nothing holds the screen to begin with',
+              (await status(session))['screen']['holder'] is None)
+
+        async with session.post(BASE + '/api/screen/take',
+                                json={'reason': 'opening the trade screen'}) as r:
+            body = await r.json() if r.status == 200 else await r.text()
+            check('POST /api/screen/take succeeds', r.status == 200, f'HTTP {r.status}: {str(body)[:200]}')
+        state = await status(session)
+        check('status says who holds the screen and why',
+              state['screen']['holder'] == 'agent'
+              and state['screen']['reason'] == 'opening the trade screen', json.dumps(state['screen']))
+
+        before, after = await moves(560, 480)
+        check('THE LOCK HOLDS: the same live client cannot move the pointer',
+              before == after, f'{before} -> {after}')
+
+        # And the player is not left staring at a dead rectangle: a full
+        # framebuffer request must still be answered while the lock is on.
+        await viewer.send_bytes(struct.pack('>BBHHHH', 3, 0, 0, 0, width, height))
+        picture = 0
+        with contextlib.suppress(asyncio.TimeoutError, RuntimeError):
+            while picture < width * height:
+                picture += len(await read(1 << 16))
+        check('the picture keeps flowing while the screen is locked',
+              picture >= width * height, f'{picture} bytes')
+
+        async with session.post(BASE + '/api/screen/take', json={'reason': 'a second turn'}) as r:
+            check('a second take is refused rather than silently granted', r.status == 409, f'HTTP {r.status}')
+
+        async with session.post(BASE + '/api/screen/drop') as r:
+            check('POST /api/screen/drop succeeds', r.status == 200, f'HTTP {r.status}')
+        check('nothing holds the screen afterwards',
+              (await status(session))['screen']['holder'] is None)
+        before, after = await moves(880, 600)
+        check('THE LOCK LIFTS: the same live client has its input back',
+              before != after, f'{before} -> {after}')
+        async with session.post(BASE + '/api/screen/drop') as r:
+            body = await r.json()
+            check('dropping a lock nobody holds is not an error',
+                  r.status == 200 and body['released'] is False, f'HTTP {r.status}: {body}')
+
+        check('a viewer is who the clock belongs to',
+              (await status(session))['timeOwner'] == 'player')
+        await viewer.close()
+        await asyncio.sleep(0.5)
 
         # 6. reconnecting cancels a pending park
         await ws1.close()

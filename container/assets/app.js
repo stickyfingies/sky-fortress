@@ -45,9 +45,28 @@ async function update() {
     fail(state.error || '');
     latest = state;
     $('busy').hidden = !state.turns;
+    showLock(state.screen);
     syncAsk();
     return state;
   } catch(error) { fail(error.message); return null; }
+}
+
+// -- the screen lock --------------------------------------------------------
+//
+// The server holds it, x11vnc enforces it, and this only reports it. Setting
+// rfb.viewOnly here as well is worth doing -- it stops noVNC drawing a cursor
+// the player cannot use, and it takes effect the instant the poll lands -- but
+// it is a courtesy on top of the real lock, never the lock itself. A tab whose
+// JavaScript is stale, paused by the browser, or simply wrong still cannot type
+// into the game, because enforcement never left the container.
+function showLock(lock) {
+  const held = !!(lock && lock.holder);
+  if (rfb) rfb.viewOnly = held;
+  $('held').hidden = !held;
+  if (held) {
+    $('held').textContent = `The agent has the screen — ${lock.reason}. `
+      + 'The game is paused and your input is off until it is done.';
+  }
 }
 
 async function action(path) {
@@ -77,7 +96,12 @@ function connect() {
   // DF's window is a fixed 1280x800, so scaling to fit leaves bars; match them
   // to the page so the game reads as edge to edge rather than boxed in.
   screen.background = '#060a07';
-  screen.addEventListener('connect', () => { attempts = 0; $('overlay').hidden = true; screen.focus(); });
+  screen.addEventListener('connect', () => {
+    attempts = 0; $('overlay').hidden = true; screen.focus();
+    // A tab that opens mid-sequence has to arrive already locked out; without
+    // this it gets a live cursor until the next poll.
+    if (latest) showLock(latest.screen);
+  });
   screen.addEventListener('disconnect', () => {
     if (rfb !== screen) return;
     rfb = null;
@@ -97,7 +121,8 @@ async function start() {
   const ok = await action('/api/start');
   starting = false;
   if (ok) connect();
-  else { overlay('Could not start the game.', 'Try again'); clearTimeout(timer); timer = setTimeout(tick, 15000); }
+  else overlay('Could not start the game.', 'Try again');
+  return ok;
 }
 
 async function tick() {
@@ -105,16 +130,29 @@ async function tick() {
   clearTimeout(timer);
   if (state && !starting && !rfb) {
     // Opening the page should put you in the game, not in front of buttons.
-    if (autoStart && STARTABLE.includes(state.phase)) return start();
-    if (state.phase === 'playing' && attempts <= 5) return connect();
-    const canPlay = STARTABLE.includes(state.phase);
-    overlay(canPlay ? 'Ready when you are.' : labels[state.phase] || state.phase,
-            canPlay ? 'Play' : 'Reconnect');
-    // Polling counts as container activity, so it stops once nothing can change
-    // without a click; a forgotten tab must not pin a container awake.
-    if (IDLE.includes(state.phase)) return;
+    if (autoStart && STARTABLE.includes(state.phase)) await start();
+    else if (state.phase === 'playing' && attempts <= 5) connect();
+    else {
+      const canPlay = STARTABLE.includes(state.phase);
+      overlay(canPlay ? 'Ready when you are.' : labels[state.phase] || state.phase,
+              canPlay ? 'Play' : 'Reconnect');
+      // Polling counts as container activity, so it stops once nothing can
+      // change without a click; a forgotten tab must not pin a container awake.
+      if (IDLE.includes(state.phase)) return;
+    }
+    // CONNECTING USED TO END THE POLL. `return connect()` left no timer behind,
+    // so a tab that reached the game stopped asking about it until something
+    // disconnected -- which was survivable while the header was the only thing
+    // status fed, and is not now that the screen can be taken away mid-session
+    // with a banner to explain it. An open screen already holds the container
+    // awake through the viewer count, so polling alongside it costs nothing
+    // that the socket was not costing anyway.
   }
-  timer = setTimeout(tick, 15000);
+  // Fifteen seconds is right for a fortress nobody is touching and far too slow
+  // for a banner explaining why the screen has stopped responding. While a turn
+  // is running -- the only time the lock can be taken -- ask every second. The
+  // go-quiet rule still holds: nothing is running, nothing is polled.
+  timer = setTimeout(tick, state && state.turns ? 1000 : 15000);
 }
 
 // -- tabs -------------------------------------------------------------------

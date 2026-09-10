@@ -47,6 +47,18 @@ ok()   { printf '  OK    %s\n' "$1"; }
 bad()  { printf '  FAIL  %s\n' "$1"; fail=$((fail+1)); }
 warn() { printf '  WARN  %s\n' "$1"; }
 as()   { runuser -u "$1" -- "${@:2}"; }        # no shell, no PATH surprises
+# One field out of the server's status, empty if no server is answering -- which
+# is the normal case on a test rig and never the case in a real container.
+server_field() {
+    python3 -c '
+import json, sys, urllib.request
+state = json.load(urllib.request.urlopen(sys.argv[1].rstrip("/") + "/api/status", timeout=5))
+value = state
+for part in sys.argv[2].split("."):
+    value = (value or {}).get(part)
+print("" if value is None else value)
+' "${DFK_SERVER:-http://127.0.0.1:8080}" "$1" 2>/dev/null
+}
 
 echo "== the game =="
 if pgrep -x dwarfort >/dev/null; then ok "Dwarf Fortress is running"
@@ -133,6 +145,27 @@ else bad "dwarf cannot write $BP -- dfk dig/build would apply a STALE blueprint"
 stale=$(find "$BP" -name 'dfkit_*.csv' ! -user dwarf -printf '%f ' 2>/dev/null)
 [ -z "$stale" ] && ok "no blueprint is owned by someone dwarf cannot overwrite" \
     || bad "blueprints that would be reused stale: $stale"
+
+echo "== can the player still touch their own game? =="
+# THE LOCK THAT WAS NEVER LIFTED.
+#
+# `dfk screen take` locks every connected browser out of the keyboard and mouse
+# and pauses the game, and the server releases it when the turn ends. If that
+# release is ever missed -- a killed container, a server restarted under a held
+# lock -- what the player meets is a frozen fortress that ignores them, with no
+# error anywhere and every other check on this page green. It is exactly the
+# shape this file exists for, and it costs one query to rule out.
+if ! pgrep -x x11vnc >/dev/null; then
+    warn "x11vnc is not running, so there is no screen to lock (a test rig, not a container)"
+elif ! locked=$(DISPLAY=:99 timeout 20 x11vnc -display :99 -Q viewonly 2>&1); then
+    bad "x11vnc will not answer its remote control; the input lock cannot be checked OR lifted"
+elif ! printf '%s' "$locked" | grep -q 'viewonly:1'; then
+    ok "input is live; nobody is holding the screen"
+elif [ -n "$(server_field screen.holder)" ]; then
+    ok "the screen is locked, and a turn is holding it on purpose"
+else
+    bad "THE PLAYER IS LOCKED OUT: input is off and nothing is holding it. Lift it with: x11vnc -display :99 -R noviewonly"
+fi
 
 if [ "$loaded" != 1 ]; then
     echo
