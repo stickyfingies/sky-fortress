@@ -8,6 +8,9 @@ const labels = {restoring:'Waking your fortress…',ready:'Ready','backed-up':'R
   'backup-failed':'Backup needs attention','restore-failed':'Restore failed',crashed:'Game exited unexpectedly'};
 const origins = {'clean-exit':'saved on exit',quicksave:'saved while running','crash-recovery':'recovered after a crash'};
 let rfb, timer, starting = false, autoStart = true, attempts = 0;
+// The agent pane keeps its own clock and its own idea of what is open, so that
+// nothing about it can restart the game tab's polling or stop it.
+let turnsTimer, openSession = null, latest = null, sending = false, busyLast = false;
 
 function overlay(text, resume = null) {
   $('overlay').hidden = false;
@@ -40,6 +43,9 @@ async function update() {
       $('backup').title = 'Nothing has been saved to R2 for this fortress yet.';
     }
     fail(state.error || '');
+    latest = state;
+    $('busy').hidden = !state.turns;
+    syncAsk();
     return state;
   } catch(error) { fail(error.message); return null; }
 }
@@ -110,6 +116,168 @@ async function tick() {
   }
   timer = setTimeout(tick, 15000);
 }
+
+// -- tabs -------------------------------------------------------------------
+//
+// A tab switch is a CSS class and nothing else. It does not disconnect the
+// screen (viewer_joined/left counts sockets, and dropping to zero starts the
+// park countdown under a player who is still there) and it does not resize the
+// screen's box, so noVNC's scaling never has to survive a hidden pane.
+function show(tab) {
+  document.body.className = `tab-${tab}`;
+  for (const name of ['fortress', 'agent']) {
+    $(`tab-${name}`).setAttribute('aria-selected', String(name === tab));
+  }
+  $('agent').hidden = tab !== 'agent';
+  if (tab === 'agent') {
+    // Keystrokes belong to the instruction box now. Without this noVNC keeps
+    // the keyboard and typing an order plays it into the game instead.
+    if (rfb) rfb.blur();
+    $('instruction').focus();
+    refreshTurns();
+  } else {
+    clearTimeout(turnsTimer);       // nothing on this tab is watching them
+    if (rfb) rfb.focus();
+  }
+}
+
+// -- the agent pane ---------------------------------------------------------
+
+function syncAsk() {
+  const playing = latest && latest.phase === 'playing';
+  const busy = latest && latest.turns > 0;
+  $('send').disabled = sending || !playing || busy;
+  if (sending) return note('Sending…');
+  if (busy) return note('A turn is running. One at a time — they would undo each other.');
+  if (!playing) return note('Start the fortress on the Fortress tab first.');
+  note('The agent plays the fortress. It will not narrate what happened.');
+}
+function note(text) { $('ask-note').textContent = text; }
+
+function stateOf(turn) {
+  if (turn.exit === null) return ['running', 'running'];
+  if (turn.exit === 0) return ['done', 'done'];
+  return ['failed', `exit ${turn.exit}`];
+}
+
+let rendered = '';
+function renderTurns(turns) {
+  // Rebuild only when something actually differs. A poll every three seconds
+  // that recreates the list would wipe the open log's scroll position and any
+  // text the reader had selected in it, every three seconds.
+  const key = turns.map(t => `${t.session}:${t.exit}:${t.session === openSession}`).join('|');
+  if (key === rendered) return;
+  rendered = key;
+  const list = $('turns');
+  list.textContent = '';
+  $('turns-empty').hidden = turns.length > 0;
+  for (const turn of turns) {
+    const [kind, label] = stateOf(turn);
+    const item = document.createElement('li');
+    const head = document.createElement('button');
+    head.className = 'turn-head';
+    head.setAttribute('aria-expanded', String(turn.session === openSession));
+    for (const [cls, text] of [['turn-when', when(turn.started)],
+                               ['turn-what', turn.instruction],
+                               [`turn-state ${kind}`, label]]) {
+      const span = document.createElement('span');
+      span.className = cls;
+      // textContent throughout: an instruction is the player's text and a log
+      // is the agent's, and neither is ever this page's markup.
+      span.textContent = text;
+      head.append(span);
+    }
+    head.onclick = () => {
+      openSession = openSession === turn.session ? null : turn.session;
+      refreshTurns();
+    };
+    item.append(head);
+    if (turn.session === openSession) {
+      const body = document.createElement('div');
+      body.className = 'turn-body';
+      const info = document.createElement('p');
+      info.className = 'turn-note';
+      info.textContent = turn.exit === null ? 'Running…'
+        : `Finished ${when(turn.finished)} · save: ${turn.save ?? 'not attempted'}`;
+      const log = document.createElement('pre');
+      log.className = 'turn-log';
+      log.id = 'open-log';
+      log.textContent = 'Loading…';
+      body.append(info, log);
+      item.append(body);
+    }
+    list.append(item);
+  }
+}
+
+async function refreshLog(session) {
+  const pane = $('open-log');
+  if (!pane) return;
+  try {
+    const response = await fetch(`/api/turns/${encodeURIComponent(session)}/log`);
+    // A 404 body says "No log for that turn", which is the right thing to show.
+    const text = await response.text();
+    // Pin to the bottom only if the reader was already there, so scrolling back
+    // through a running turn's log is not yanked away every three seconds.
+    const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 24;
+    pane.textContent = text.trimEnd() || '(nothing yet)';
+    if (atBottom) pane.scrollTop = pane.scrollHeight;
+  } catch (error) { pane.textContent = error.message; }
+}
+
+async function refreshTurns() {
+  clearTimeout(turnsTimer);
+  if ($('agent').hidden) return;    // only the visible pane polls
+  try {
+    const response = await fetch('/api/turns');
+    if (response.status === 401) { location.href = '/login'; return; }
+    if (!response.ok) throw new Error('Could not read the turn list.');
+    const {turns} = await response.json();
+    const running = turns.some(turn => turn.exit === null);
+    // The header, the Send button and the turn badge all come from /api/status,
+    // which the game tab polls every 15 seconds. Left to that, a finished turn
+    // leaves Send greyed out and "a turn is running" on screen for up to another
+    // fifteen -- so the moment this list says the turn is over, go and ask.
+    if (busyLast && !running) update();
+    busyLast = running;
+    renderTurns(turns);
+    if (openSession) await refreshLog(openSession);
+    // The same discipline as the game tab: poll while something is actually
+    // changing, and stop when it is not. A finished list is static, and a
+    // forgotten tab must not hold a container awake.
+    if (running) turnsTimer = setTimeout(refreshTurns, 3000);
+  } catch (error) { note(error.message); }
+}
+
+$('ask').onsubmit = async event => {
+  event.preventDefault();
+  const instruction = $('instruction').value.trim();
+  if (!instruction) return;
+  sending = true; syncAsk();
+  try {
+    const response = await fetch('/api/turn', {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({instruction}),
+    });
+    const body = await response.text();
+    if (!response.ok) throw new Error(body.trim() || 'The turn was refused.');
+    $('instruction').value = '';
+    openSession = JSON.parse(body).session;   // watch the one just started
+  } catch (error) {
+    sending = false;
+    note(error.message);
+    return;
+  }
+  sending = false;
+  await update();          // the header's turn count, and the Send button
+  await refreshTurns();
+};
+// Ctrl/Cmd+Enter sends, because an instruction is often two lines.
+$('instruction').onkeydown = event => {
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) $('ask').requestSubmit();
+};
+$('tab-fortress').onclick = () => show('fortress');
+$('tab-agent').onclick = () => show('agent');
 
 $('save').onclick = async () => { $('save').disabled = true; await action('/api/save'); };
 $('retry').onclick = () => action('/api/backup');

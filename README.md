@@ -11,7 +11,7 @@ Live service: https://cloud-fortress.sethtraman.workers.dev
 3. Click inside the screen to use your mouse and keyboard. **⛶** goes fullscreen.
 4. When you are done, just close the tab.
 
-The chrome is one 38px bar: what the fortress is doing, when it last reached R2, **Save**, and fullscreen. Everything else appears only when it needs you — a failed backup, a dropped screen. `browser-smoke.mjs` asserts the game fills ≥95% of the viewport and that the page never scrolls.
+The chrome is one 38px bar: two tabs, what the fortress is doing, when it last reached R2, **Save**, and fullscreen. Everything else appears only when it needs you — a failed backup, a dropped screen. **Fortress** is the game itself; **Agent** is where you tell the agent what to do and watch it work. Switching tabs does not touch the screen connection or resize its canvas, so the game is exactly where you left it — and a dot on the Agent tab means a turn is running while you are looking at the fortress. `browser-smoke.mjs` asserts the game fills ≥95% of the viewport, that the page never scrolls, and that a round trip through the Agent tab leaves the canvas the same size and the viewer still connected.
 
 Ten minutes after the last browser disconnects, the fortress saves itself through DFHack, uploads to R2, and shuts down. Reconnecting within that window cancels it. **Save now** takes the same checkpoint mid-game without interrupting play, and quitting DF from its own main menu still backs up as before. A game left sitting on the title screen with no fortress loaded is parked too — there is nothing to save, so there is no reason to keep billing for it.
 
@@ -120,7 +120,7 @@ That last one is worth its own line. A restore runs as one user, `tarfile` extra
 
 DF still has no headless world generation or embark, so no test here *creates* a fortress — `test_fortress.py` restores one instead, which covers everything that needed a loaded map. The `quicksave` path with a fortress loaded is now tested, so the play-test this section used to demand is no longer the only evidence.
 
-**No test calls a model.** `test_agent.py` proves a turn refuses without a key and stops loudly; running `play` against a deliberately bogus key was used by hand to confirm the whole chain — `sudo` to the agent, the scratch directory, the pinned session directory, the extension loading, OpenRouter answering 401 — but a turn that actually plays spends real credit and is not something a suite should do on its own.
+**Only one test calls a model, and it is opt-in.** `test_live.py` runs a real turn against a real fortress and costs a few cents; nothing runs it by accident. Everything else stubs the agent out, and `test_agent.py` proves a turn refuses without a key and stops loudly rather than quietly.
 
 What else remains untested is the part with a person in it: that closing the last tab parks a **real** fortress and produces a snapshot that restores, end to end through the deployed service. `dfhack.py` fails closed if that misbehaves — an unconfirmed save leaves DF running rather than shutting it down — and the round trip is covered against a fixture, but neither is the same as watching it happen once.
 
@@ -128,7 +128,15 @@ The latest Wrangler local outbound proxy timed out on this machine. The standalo
 
 For a new account, create the bucket named in `wrangler.jsonc`, deploy with `npm run deploy`, and set `ACCESS_TOKEN` with `npx wrangler secret put ACCESS_TOKEN`. Without that secret, the service returns 503 and never opens the game.
 
-`scripts/browser-smoke.mjs` tests login, game startup, and noVNC connection with local Chromium. Set `TEST_ORIGIN` to target a deployment. Do not run this against a game someone is playing. The access key is read from `.dev.vars` and is not logged.
+`scripts/browser-smoke.mjs` tests login, game startup, the noVNC connection, and the tab split with local Chromium — including the one hazard the split has: the screen must keep its box on the Agent tab and come back the same size, and the viewer count must not drop, because a viewer count of zero starts the park countdown under a player who is still there. It exits non-zero when any of that fails.
+
+```sh
+docker run -d --name ui -p 8099:8080 -e SAVE_URL=http://127.0.0.1:8090 -e PLAY_BIN=/bin/echo \
+  -v "$PWD/scripts/local-container.py:/harness.py:ro" cloud-fortress:local python3 /harness.py
+SMOKE_TURN=1 DIRECT_CONTAINER=1 TEST_ORIGIN=http://localhost:8099 node scripts/browser-smoke.mjs
+```
+
+`CHROMIUM=<path>` picks a system browser; otherwise Playwright's own download is used (`npx playwright install --with-deps chromium`). `SMOKE_TURN=1` additionally sends an instruction through the pane and follows it to its exit marker — leave it off against a deployment, since it hands someone's fortress to the agent. Set `TEST_ORIGIN` to target a deployment. Do not run this against a game someone is playing. The access key is read from `.dev.vars` and is not logged.
 
 ## References
 

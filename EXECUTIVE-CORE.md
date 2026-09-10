@@ -423,7 +423,8 @@ question exposed. The screen path is discussed separately below.
    not port: a redeploy kills the container, so it is a warning in the README
    rather than a mechanism.
 4. **Park must not fire during a turn** — new, see below.
-5. **Two-tab UI** — live game, agent sessions.
+5. **Two-tab UI** — live game, agent sessions. **Done, 10 Sep 2026** — see
+   §7.2, where all three hazards turned out to have the same answer.
 
 ### 7.1 The turn/park collision — **done, 10 Sep 2026**
 
@@ -475,6 +476,28 @@ sidesteps the question if it turns out to matter.
 Related and certain: `browser-smoke.mjs` asserts the game fills ≥95% of the
 viewport. It now has to know which tab is showing, or it will either fail or,
 worse, pass against a hidden canvas.
+
+**Settled, 10 Sep 2026, and the three hazards collapsed into one decision.**
+The panes are stacked, not swapped: `#screen` keeps its full box in both tabs
+and the agent tab only sets `visibility:hidden` on it. That answers the noVNC
+question by never asking it — the container's dimensions never change, so there
+is nothing for the observer to fire about — and it makes the socket question
+trivial, because a tab switch is one CSS class and touches no connection.
+Measured rather than asserted: the canvas is 1440x900 before, during and after a
+round trip to the agent tab, and `viewers` stays 1 across it.
+
+The polling rule held too, and is now checked: with nothing running, the pane
+issues **zero** requests in nine seconds. It polls every three seconds only
+while a turn is in flight, which is the state that should hold a container
+awake anyway (§7.1).
+
+Two things the browser found that reading could not. Sending a turn opens that
+turn's log immediately, so `browser-smoke.mjs` clicking to open it was actually
+clicking to *close* it — the test was asserting against a race it had created.
+And the header's Send button is driven by `/api/status`, which the game tab
+polls every fifteen seconds; left to that, a finished turn leaves "a turn is
+running" on screen and Send greyed out for up to another fifteen. The turn list
+now refreshes the status the moment it sees the turn end.
 
 **Polling is the regression risk.** The README records deliberate work to stop a
 forgotten tab pinning a container awake: the page stops polling once nothing can
