@@ -147,7 +147,7 @@ def main():
                     f'for i in $(seq -w 1 25); do '
                     f'  touch {sessions}/seed-$i.jsonl; mkdir -p {scratch}/seed-$i; done')
 
-    result = run_as('dwarf', 'OPENROUTER_KEYFILE=/run/harness/definitely-absent '
+    result = run_as('dwarf', 'OPENROUTER_KEYFILE=/opt/df/secrets/definitely-absent '
                              '/app/dfkit/play "dig us a dining hall"')
     check('a turn with no key fails', result.returncode != 0, f'rc={result.returncode}')
     check('a turn with no key says the turn did not run',

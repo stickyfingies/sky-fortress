@@ -34,7 +34,15 @@ HOLDING = {'backup-failed', 'crashed'}
 # A local checkout has ordinary internet and no Worker, so there the file holds
 # the real thing and the paragraph above is the whole protection.
 # See EXECUTIVE-CORE.md 2.4 and 10.5.
-KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/run/harness/openrouter.key'))
+#
+# NOT under /run. `/run` is a fresh tmpfs in the deployed runtime, so the
+# directory the Dockerfile creates there at BUILD time does not exist at RUN
+# time and the game's user cannot create it -- which took the whole service
+# down the first time a key existed to place. The build-time filesystem is not
+# the runtime filesystem, and the difference is invisible locally, where the
+# image's own /run is what you get. NOT under harness/ either: that directory
+# rides into every R2 snapshot, and a key in a backup is a key in a backup.
+KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/opt/df/secrets/openrouter.key'))
 # One turn of the agent, and where its record goes.
 #
 # The record is written HERE and not by the turn script, because the turn script
@@ -575,15 +583,26 @@ def place_api_key():
     if not key:
         print('No OPENROUTER_API_KEY; turns will refuse to run.', flush=True)
         return False
-    KEYFILE.parent.mkdir(parents=True, exist_ok=True)
-    # 0o640 and the group the agent is in: readable by the agent, by nobody
-    # else. Written before the mode is set would leave a window at 0o644.
-    handle = os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-    with os.fdopen(handle, 'w') as out:
-        out.write(key)
+    try:
+        KEYFILE.parent.mkdir(parents=True, exist_ok=True)
+        # 0o640 and the group the agent is in: readable by the agent, by nobody
+        # else. Written before the mode is set would leave a window at 0o644.
+        handle = os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+        with os.fdopen(handle, 'w') as out:
+            out.write(key)
+    except OSError as error:
+        # Loud, and NOT fatal. A key that cannot be placed means the AGENT
+        # cannot play; it does not mean the PLAYER cannot. Raising here ran
+        # out of the startup context and the container never opened its port,
+        # so a fortress nobody could reach was the punishment for a misplaced
+        # secret. The turn script says the same thing again when it is run.
+        print(f'Could not place the API key at {KEYFILE}: {error}\n'
+              '  Turns will refuse to run. The game itself is unaffected.',
+              flush=True)
+        return False
     try:
         os.chown(KEYFILE, -1, grp.getgrnam('harness').gr_gid)
-    except KeyError:
+    except (KeyError, OSError):
         # A checkout rather than the image. One principal, so 0o640 owned by
         # this user is already exactly right.
         pass
@@ -645,6 +664,25 @@ app.add_routes([web.get('/', home), web.get('/api/status', status),
                 web.get('/websockify', websocket)])
 app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
 app.router.add_static('/assets/', '/app/assets', show_index=False)
+
+
+@web.middleware
+async def revalidate_assets(request, handler):
+    """The page and its code have to redeploy together.
+
+    index.html is no-store, but the stylesheet and the script were cacheable
+    with no headers at all -- so a redeploy could hand a browser new markup and
+    its own stale code, which is a page with tabs in it and nothing that knows
+    what a tab is. `no-cache` is revalidate-then-reuse, not don't-store: the
+    browser still gets a 304 and the bytes off disk when nothing has changed.
+    """
+    response = await handler(request)
+    if request.path.startswith('/assets/'):
+        response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
+app.middlewares.append(revalidate_assets)
 # Guarded so the module can be imported by a test. Everything above is
 # declarative; nothing starts until this runs.
 if __name__ == '__main__':

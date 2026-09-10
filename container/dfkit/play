@@ -16,7 +16,7 @@ set -u
 DF=${DF_ROOT:-/opt/df}
 DFKIT=${DFKIT_ROOT:-/app/dfkit}
 HARNESS=${DFK_HARNESS:-$DF/harness}
-KEYFILE=${OPENROUTER_KEYFILE:-/run/harness/openrouter.key}
+KEYFILE=${OPENROUTER_KEYFILE:-/opt/df/secrets/openrouter.key}
 
 if [ $# -eq 0 ]; then
     echo 'usage: play "<what the player wants done>"' >&2

@@ -143,6 +143,59 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(game.phase, 'parked')
 
 
+class KeyPlacement(unittest.IsolatedAsyncioTestCase):
+    """A misplaced secret must not be able to take the fortress down.
+
+    It did. `place_api_key()` writes into a directory the image creates at BUILD
+    time under /run -- which the deployed runtime replaces with a fresh tmpfs, so
+    at RUN time it is not there and the game's user cannot create it. The
+    PermissionError escaped out of aiohttp's startup context, the server never
+    opened its port, and the platform reported only "crashed while checking for
+    ports". Every local test passed, because locally /run is the image's own.
+
+    The path is fixed. This is about the other half: the agent being unable to
+    play is not a reason the player cannot.
+    """
+
+    def setUp(self):
+        self.directory = pathlib.Path(tempfile.mkdtemp())
+        os.environ['OPENROUTER_API_KEY'] = 'sk-test-not-a-real-key'
+
+    def tearDown(self):
+        os.environ.pop('OPENROUTER_API_KEY', None)
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+    def test_a_placed_key_is_readable_by_the_group_and_nobody_else(self):
+        keyfile = self.directory / 'nested' / 'openrouter.key'
+        with mock.patch.object(server, 'KEYFILE', keyfile):
+            self.assertTrue(server.place_api_key())
+        self.assertEqual(keyfile.read_text(), 'sk-test-not-a-real-key')
+        self.assertEqual(keyfile.stat().st_mode & 0o777, 0o640)
+        self.assertNotIn('OPENROUTER_API_KEY', os.environ,
+                         'the key stayed in the environment every child inherits')
+
+    def test_a_key_that_cannot_be_placed_does_not_raise(self):
+        unwritable = self.directory / 'locked'
+        unwritable.mkdir(mode=0o500)
+        with mock.patch.object(server, 'KEYFILE', unwritable / 'sub' / 'key'):
+            try:
+                placed = server.place_api_key()
+            except Exception as error:      # noqa: BLE001 - the point of the test
+                self.fail(f'startup would have died: {error!r}')
+        self.assertFalse(placed, 'an unplaced key reported as placed')
+
+    async def test_startup_survives_a_keyfile_it_cannot_write(self):
+        """The invariant that actually matters: the server still comes up."""
+        unwritable = self.directory / 'locked'
+        unwritable.mkdir(mode=0o500, exist_ok=True)
+        with (mock.patch.object(server, 'KEYFILE', unwritable / 'sub' / 'key'),
+              mock.patch.object(server.saves, 'restore', mock.AsyncMock(return_value=None)),
+              mock.patch.object(server, 'TURNS', self.directory / 'turns')):
+            server.place_api_key()
+            await server.restore_game()
+        self.assertEqual(server.game.phase, 'ready')
+
+
 class TurnRunner(unittest.IsolatedAsyncioTestCase):
     """What happens around the subprocess, which is where the failures live.
 

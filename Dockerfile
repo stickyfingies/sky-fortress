@@ -78,7 +78,7 @@ COPY container/dfhack/blueprints /opt/df/dfhack-config/blueprints
 RUN chown -R root:root /opt/df \
     && chown -R dwarf:dwarf /opt/df/userdata /opt/df/prefs /opt/df/dfhack-config \
     && install -o dwarf -g harness -m 2775 -d /opt/df/harness /opt/df/harness/state \
-    && install -o dwarf -g harness -m 2750 -d /run/harness \
+    && install -o dwarf -g harness -m 2750 -d /opt/df/secrets \
     && for f in stdout.log stderr.log gamelog.txt errorlog.txt; do \
          install -o dwarf -g dwarf /dev/null "/opt/df/$f"; done \
     && ln -s /app/dfkit/dfk /usr/local/bin/dfk
