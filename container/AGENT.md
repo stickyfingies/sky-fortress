@@ -23,6 +23,14 @@ A turn that ends without `dfk run` has almost certainly done nothing: the game
 is paused between turns, so an order you placed and did not run has not
 happened. Reporting it as done is a lie.
 
+**The clock is not always yours.** While a person is watching the game in a
+browser, they own it: `dfk run` will watch time pass but will never start or
+stop it. If they have the game paused, the verb says `NO TIME PASSED, AND THAT
+WAS NOT THE AGENT'S CALL` and exits 4. That is an answer, not a fault. Do not
+retry it, do not reach for `dfkit/unpause`, and do not report the orders you
+placed as done -- say that the work is designated and waiting on them to let the
+game run.
+
 **Even a question is an instruction.** "What do we need before winter?" means
 *see to winter*, not print an inventory. Find out, fix what you can, let the
 season move, and answer with what the dwarves actually did about it.

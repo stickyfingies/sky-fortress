@@ -398,6 +398,12 @@ the riskiest and the only one whose feasibility is not yet established.
   events, so clicks go through `gui.click_here()` while `xdotool` only *aims*.
   Whether x11vnc changes either half is untested. This is the P0 spike; if it
   fails, the screen path needs a different aiming mechanism and P5 changes shape.
+  **Half closed, 10 Sep 2026 (§10.9).** Taking the player's hands off the screen
+  works and is now shipped: `x11vnc -R viewonly` is proved against a live RFB
+  client through the real proxy, in both directions, with the picture still
+  flowing. What remains is the *aiming* half above -- whether `xdotool` plus
+  `gui.click_here()` can actually drive a DF menu under x11vnc -- and that is
+  still the P0 spike, now belonging to step 11.
 - ~~RPC port enablement~~ — **closed, verified locally 10 Sep 2026.**
   `BUILDER.md` records that `DFHACK_PORT=5000` must be in the launcher env or DF
   opens no sockets; that is a property of the `/opt` launcher, which runs
@@ -1144,3 +1150,14 @@ refuse. The lock they were waiting for exists now, but the question the P0 spike
 was actually asked — whether `xdotool` plus `gui.click_here()` can *drive* a DF
 menu under x11vnc — is a different question from whether the player's hands can
 be taken off it, and only the second one has been answered. That is step 11.
+
+**Where the lock is actually enforced, and why it is enforced twice.** The
+container refuses `/api/screen/take|drop` from anything but loopback. That check
+rests on an assumption I cannot test from here: that Cloudflare's proxy does not
+dial the container from `127.0.0.1`. If it does, the check is vacuous and any
+signed-in browser could drop the lock mid-turn — handing itself a keyboard while
+the agent is halfway through a menu, which is the exact accident the lock exists
+to prevent. So the Worker refuses those two paths outright, before the request
+reaches the container at all. That refusal does not depend on any fact about the
+networking, and `tsc` checks it at tier 0. The loopback test stays as the second
+layer. `/api/status` is untouched, and it is where the browser reads the lock.

@@ -325,6 +325,12 @@ async def main():
               code == 4 and 'NO TIME PASSED' in text, f'rc={code}: {text.strip()[:150]}')
         check('and it says whose call that was', 'the clock is theirs' in text,
               [l for l in text.splitlines() if 'clock' in l][:1])
+        # It read the pause flag rather than assuming it. The same silence with
+        # the flag false means a menu, and the message must not say "paused"
+        # about a game that isn't.
+        check('and it names the reason it actually read',
+              'the game is paused' in text,
+              [l for l in text.splitlines() if 'clock' in l][:1])
 
         # (b) The player is playing. Time passes on its own, the agent watches
         #     it pass -- and the fortress is still RUNNING when the verb

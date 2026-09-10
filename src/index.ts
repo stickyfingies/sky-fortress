@@ -39,6 +39,17 @@ export class Fortress extends Container<Env> {
   };
 
   override async fetch(request: Request): Promise<Response> {
+    // The screen lock is the agent's, and the container's own check for it is
+    // "did this come from loopback?" -- which is a guess about where Cloudflare's
+    // proxy sits in the network namespace, not a fact I can verify from here. If
+    // that proxy dials 127.0.0.1, the container's check is vacuous and a signed-in
+    // browser could drop the lock mid-turn, handing itself a keyboard while the
+    // agent is halfway through a menu. Refusing here does not depend on the
+    // networking: nothing outside the container reaches these two routes at all.
+    // The browser reads the lock from /api/status, which stays open.
+    if (new URL(request.url).pathname.startsWith('/api/screen/')) {
+      return new Response('The screen lock is held from inside the container.', { status: 403 });
+    }
     if (new URL(request.url).pathname === '/websockify') {
       await this.startAndWaitForPorts();
       // Focus the SDL window on reconnect as well as first launch. This also

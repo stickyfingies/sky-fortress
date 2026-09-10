@@ -262,8 +262,19 @@ cmd_run() {   # advance N game days
         # caller can tell "your fortress is frozen" from "someone is holding it".
         echo "NO TIME PASSED, AND THAT WAS NOT THE AGENT'S CALL. Asked for" \
              "$days day(s); the fortress moved $moved tick(s) [$start -> $now]." >&2
-        echo "A player is connected, so the clock is theirs -- the game is" \
-             "paused and nothing here will unpause it." >&2
+        # Say WHICH stillness it is. DF stops ticking for two different reasons
+        # and only one of them is the pause flag: a player reading a combat
+        # report has pause_state false and a clock that is going nowhere all the
+        # same. Telling them "the game is paused" would be a guess dressed as a
+        # reading, which is the one thing this harness may never do.
+        local why
+        case "$(run_lua lua 'print(df.global.pause_state)' 2>/dev/null)" in
+            true)  why="the game is paused" ;;
+            false) why="the game is not paused, so the player is most likely in a menu, which stops the clock just as firmly" ;;
+            *)     why="the game is not ticking (the pause flag could not be read)" ;;
+        esac
+        echo "A player is connected, so the clock is theirs -- $why, and" \
+             "nothing here will start it." >&2
         echo "Nothing your dwarves might have done in that time has happened." >&2
         return 4
     elif [ "$moved" -le 2 ]; then

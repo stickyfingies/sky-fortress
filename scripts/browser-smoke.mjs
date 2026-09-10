@@ -114,6 +114,20 @@ try {
   }
 
   await page.locator('#tab-fortress').click();
+  // Status polling has to survive the screen connecting. It once did not: tick()
+  // ended in `return connect()`, so the moment the picture arrived the page stopped
+  // asking the server anything -- and the lock banner, which is the only warning a
+  // player gets that their own input is off, could never appear.
+  const polls = await page.evaluate(async () => {
+    let calls = 0;
+    const real = window.fetch;
+    window.fetch = (...args) => { if (String(args[0]).includes('/api/status')) calls++; return real(...args); };
+    await new Promise(done => setTimeout(done, 18000));
+    window.fetch = real;
+    return calls;
+  });
+  console.log('Status polls in 18s with the screen connected:', polls);
+  if (polls < 1) bad('the page stopped asking for status once the screen connected');
   console.log('Browser stream connected; screenshot: /tmp/fortress-browser.png');
 } finally { await browser.close(); }
 if (failed) process.exitCode = 1;
