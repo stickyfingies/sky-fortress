@@ -1,0 +1,14 @@
+#!/bin/bash
+# Builder-mode Lua bridge: reads Lua on stdin, runs it inside DF, prints output.
+# `p(...)` is in scope as a tab-joined print helper.
+#   echo 'p(df.global.cur_year_tick)' | /opt/dfkit/lib/dfeval
+# Uses a private temp file per invocation: a shared path lets concurrent callers
+# overwrite each other's code and execute the wrong thing inside the game.
+cd /opt/dwarf-fortress || exit 1
+IN=$(mktemp /tmp/dfin.XXXXXX.lua) || exit 1
+chmod 644 "$IN"
+cat > "$IN"
+trap 'rm -f "$IN"' EXIT
+./dfhack-run cl/e "$IN" 2>&1 \
+  | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' \
+  | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; }

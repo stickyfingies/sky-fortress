@@ -180,12 +180,26 @@ has to live for quickfort to find it. Installing dfkit under root-owned `/app`
 protects dfkit and nothing dfkit depends on, which reopens JOURNAL 58 by a
 different route.
 
-The fix is to invert the chown rather than relocate one directory: **root owns
-`/opt/df`; `dwarf` owns only what DF itself writes** — `userdata/`, `prefs/`,
-`gamelog.txt`, `stderr.log`. Then install dfkit and the blueprints into the
-root-owned tree, and keep `addScriptPath(dir, false)` search-last when adding
-per-turn scratch. Still a small Dockerfile change, but it must land before an
-agent runs in-container, not after.
+So invert the chown: **root owns `/opt/df`; `dwarf` owns only what DF itself
+writes.** What that set actually is was established by running DF and looking,
+not by reasoning: the logs (`stdout.log`, `stderr.log`, `gamelog.txt`,
+`errorlog.txt`), `userdata/`, `prefs/` — **and `dfhack-config/`**, which DFHack
+populates on first run with `init/`, `blueprints/README.md` and `stonesense/`.
+
+**Done, and it is not sufficient.** *(implemented 10 Sep 2026; 27/27 integration
+checks pass with root owning the tree.)* Write permission on `dfhack-config/`
+means `dwarf` can unlink `dfhack-config/scripts/` no matter who owns the
+directory or its contents — removing a directory needs write on the *parent*.
+Ownership alone therefore cannot reproduce the `/opt` invariant here, because at
+`/opt` the game and the agent share a uid harmlessly (root owns the scripts and
+neither can touch them), while in the container DF itself needs that directory
+writable.
+
+The real fix is a **third uid**: DF runs as `dwarf`; the agent runs as a separate
+user with no write access anywhere under `/opt/df`, and the two share group
+ownership of `harness/` alone. That lands with the agent in step 6 — recorded
+here so it is not mistaken for done. Until then, the only thing that can damage
+the harness is DF, and DF does not.
 
 ### 2.5 Ship bash; do not rewrite `dfk` into async Python
 
@@ -574,6 +588,16 @@ and the rig is the path that already exists:
    title screen. `loadstep.lua` is what clicks through it unattended — hence the
    correction in §3. It clicks via `g.click`, which writes `gps.mouse_*` itself,
    so this works whether or not the step-0 spike succeeds.
+
+   **Verified 10 Sep 2026.** The fixture was extracted into the container's save
+   directory, DF started, and `dfkit/loadstep` looped: `STEP continue` →
+   `STEP world` → `STEP game` → `BUSY` ×3 → `LOADED`, with
+   `dfhack.isMapLoaded()` and `dfhack.world.isFortressMode()` both true. The
+   struct-path verbs then answered from the live fort: `status` (Rimhushed, 27th
+   Granite year 53, 2 dwarves, 14 dead), `where` (anchor 116,96,141 on a
+   192×192×160 map), `dwarves`, `look` and `events`. **A fortress can now be
+   loaded and interrogated by an automated test, which is what §9.1 said was
+   missing.**
 4. **Assert the fortress is up before running anything.** `dfhack.probe()`
    already reports `map` and `fort`. A verb suite that runs against the title
    screen must fail loudly, not report zeroes.
@@ -631,3 +655,63 @@ of the few places this port simplifies rather than complicates.
 someone is playing."* With a fixture and a disposable container that warning goes
 away, and it can grow the tab assertions from §7.2 — which it needs anyway, since
 a hidden canvas would otherwise pass its ≥95% viewport check.
+
+---
+
+## 10. Findings from the implementation
+
+Recorded as they were hit, 10 Sep 2026. Steps -1 through 3 of the roadmap.
+
+### 10.1 The anchor could silently stop being fixed
+
+`where.lua` opens `state/anchor` for writing and ignores a failed open:
+
+    local w = io.open(FILE, 'w')
+    if w then w:write(...) ; w:close() end
+
+If the write fails, it still prints the anchor, so the call looks successful. The
+next call finds no file and recomputes the anchor from wherever citizen #1 is
+standing — and the comment at the top of that file says the anchor must be FIXED
+or successive digs will not line up. A silently moving fixed point.
+
+This surfaced because the container had no `state/` directory: `/opt` never hits
+it, since `dfk newfort` creates the directory and `newfort` does not port. The
+port fixed both ends — `util.fortpath` now creates the parent via
+`dfhack.filesystem.mkdir_recursive`, and a new `util.writefile` makes a failed
+harness write fatal, per the harness's own second rule.
+
+**The latent bug is still in `/opt`**, harmless there only because the directory
+always exists. Worth a JOURNAL entry; not fixed here, since §5 says this work
+does not touch `/opt`.
+
+### 10.2 A test that owned the game's tree
+
+`test_integration.py` proved the fail-closed guarantee — a save that cannot be
+confirmed leaves DF running — by `chmod 0644` on the real `dfhack-run`. That
+worked only because the game's uid owned the whole DF tree, so inverting the
+chown broke it. Two things made the obvious fix wrong:
+
+- Reassigning `dfhack.RUN` from the test does nothing: `server.py` runs in its
+  own process (`scripts/local-container.py` spawns it), so the break has to be
+  on the filesystem.
+- Nothing the test can write to is on the path DFHack uses.
+
+Resolved by giving `dfhack.py` a `DFHACK_RUN` override (unset in production) and
+having the harness install a shim that fails while a flag file exists. The test
+now breaks something it owns, and the guarantee is still covered.
+
+The general shape is worth remembering: **a test that depends on loose ownership
+is testing the harness's permissions as much as its behaviour**, and it fails the
+moment the permissions get correct.
+
+### 10.3 What `dfk` lost in the port
+
+973 lines to 604. Removed: `save`, `saves`, `load`, `embark`, `newfort`, `fort`,
+`forts` (Sky Fortress owns the lifecycle, §2.1); `said`, `chronicle`, `playbook`
+(narrative, §5); `doctor`, `test`, `wiki` (not yet ported). `df_restart` went
+with them — the container is the unit of restart. `df_savedir`'s multi-instance
+scan went too: it existed to stop two DF instances writing into each other's save
+directory, and there is only one here.
+
+`fortpath` collapsed to a constant on both sides, bash and Lua, and both honour
+`DFK_HARNESS` so a test can point them at a scratch directory together.

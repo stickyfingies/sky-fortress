@@ -1,0 +1,604 @@
+#!/bin/bash
+# dfk - the Dwarf Fortress control surface.
+# Every verb prints plain text and exits non-zero on failure.
+set -uo pipefail
+DF=${DF_ROOT:-/opt/df}
+BP=${DF_BLUEPRINTS:-$DF/dfhack-config/blueprints}
+DFKIT=${DFKIT_ROOT:-/app/dfkit}
+
+# Where the fortress keeps its own harness data.
+#
+# At /opt this resolved through /opt/forts/.active, the one record of which of
+# several fortresses was live. Sky Fortress hosts exactly one game per container,
+# so there is nothing to resolve and the whole mechanism collapses to a constant
+# (EXECUTIVE-CORE.md 2.1). Keep the function: every caller is written against it,
+# and a single definition is still the one place the path is decided.
+#
+# It lives under DF_ROOT rather than inside DF's own userdata tree because it is
+# ours, not DF's - and because it has to be named explicitly in saves.py's
+# SAVE_DIRS to survive a container restart (EXECUTIVE-CORE.md 2.2).
+HARNESS=${DFK_HARNESS:-$DF/harness}
+fortpath() {  # fortpath <relative path>
+    printf '%s/%s\n' "$HARNESS" "$1"
+}
+# DF emits CP437; ASCII passes through unchanged so this is safe on all output.
+strip() { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; }; }
+
+run_lua() {  # run_lua <script> [args...]
+    local out rc
+    # `set -o pipefail` INSIDE the substitution, and it is load-bearing. Without
+    # it the status captured is `strip`'s, which is ~always 0, so dfhack-run
+    # dying - segfault (139) or `timeout` firing (124) - arrived here as rc=0
+    # with empty output and was returned to the caller as a SUCCESSFUL empty
+    # result. That is this project's one deadly sin: an instrument reporting
+    # success for something that did not happen. PIPESTATUS does not work here;
+    # the pipeline runs in a subshell, so the outer shell only sees the
+    # assignment. See /opt/JOURNAL.md 66.
+    out=$(set -o pipefail; cd "$DF" && timeout 60 ./dfhack-run "$@" 2>&1 | strip); rc=$?
+    if printf '%s' "$out" | grep -q 'Could not connect'; then
+        echo "ERROR: Dwarf Fortress is not reachable: DFHack's RPC port is not answering." >&2
+        return 1
+    fi
+    if [ "$rc" -eq 124 ]; then
+        echo "ERROR: '$*' timed out after 60s - DFHack did not answer." >&2
+        echo "  The game may be mid-save or wedged. Nothing was returned; do NOT" >&2
+        echo "  treat this as an empty result." >&2
+        return 1
+    fi
+    if [ "$rc" -gt 128 ]; then
+        echo "ERROR: dfhack-run died on signal $(( rc - 128 )) running '$*'." >&2
+        echo "  The GAME is probably fine - it is the client process that crashed." >&2
+        echo "  Nothing was returned; do NOT treat this as an empty result." >&2
+        echo "  Retry once; if it repeats, use the dfeval pipe instead:" >&2
+        echo "    echo 'p(1+1)' | $DFKIT/lib/dfeval" >&2
+        return 1
+    fi
+    if [ "$rc" -ne 0 ] || printf '%s' "$out" | grep -qE 'DFKIT-ERROR|stack traceback'; then
+        echo "ERROR: '$*' failed:" >&2
+        printf '%s\n' "$out" >&2
+        return 1
+    fi
+    printf '%s\n' "$out"
+}
+
+TICKS_PER_DAY=1200
+
+cmd_run() {   # advance N game days
+    local days="${1:-1}"
+    case "$days" in ''|*[!0-9]*) echo "usage: dfk run <days>" >&2; return 2;; esac
+    # Gate FIRST. This verb both advances the loaded game and writes the job feed
+    # into the active fortress's state, so a late check still leaves one
+    # fortress's work recorded as another's.
+    require_site || return 1
+    local start target now waited
+    start=$(run_lua dfkit/tick) || return 1
+    [ "$start" = "-1" ] && { echo "ERROR: no fortress loaded" >&2; return 1; }
+    target=$(( start + days * TICKS_PER_DAY ))
+    # DF freezes while any menu/sheet/alert is on top, so a run launched from
+    # inside a GUI never ticks even with pause_state false. Get back to the map.
+    for _ in 1 2 3; do
+        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+        [ "$f" = "dwarfmode/Default" ] && break
+        run_lua dfkit/toplevel >/dev/null 2>&1
+        sleep 0.4
+    done
+    # Do NOT truncate the feed: other readers (the narrator) track offsets into
+    # it. Remember where we started instead.
+    local feed; feed=$(fortpath state/jobfeed.txt) || return 1
+    touch "$feed" 2>/dev/null
+    chmod 666 "$feed" 2>/dev/null || true
+    feed_start=$(wc -l < "$feed" 2>/dev/null || echo 0)
+    run_lua dfkit/jobwatch >/dev/null 2>&1     # baseline snapshot
+    run_lua dfkit/fastforward "${PLAY_FPS:-300}" >/dev/null
+    run_lua dfkit/unpause >/dev/null || return 1
+    waited=0
+    while [ "$waited" -lt $(( days * 60 + 200 )) ]; do
+        # sample as fast as the RPC allows; at 300fps a game day is ~4s, so this
+        # catches dwarves picking up and finishing work instead of flying past it
+        run_lua dfkit/jobwatch >/dev/null 2>&1
+        sleep 0.3; waited=$(( waited + 1 ))
+        now=$(run_lua dfkit/tick) || return 1
+        [ "$now" -ge "$target" ] && break
+    done
+    run_lua dfkit/pause >/dev/null
+    run_lua dfkit/fastforward 100 >/dev/null
+    now=$(run_lua dfkit/tick)
+    # Report the time that PASSED, not the time that was asked for. These come
+    # apart: a run has returned "Advanced 1 day(s)" having moved a single tick,
+    # because the unpause did not take. The old message was computed from $days
+    # and so could never say otherwise - a request printed as an outcome.
+    local moved=$(( now - start ))
+    local got=$(( moved / TICKS_PER_DAY ))
+    if [ "$moved" -ge $(( days * TICKS_PER_DAY )) ]; then
+        echo "Advanced $days day(s).  [tick $start -> $now]"
+    elif [ "$moved" -le 2 ]; then
+        echo "TIME DID NOT PASS. Asked for $days day(s); the fortress moved" \
+             "$moved tick(s) [$start -> $now]." >&2
+        echo "Nothing your dwarves might have done in that time has happened." >&2
+        return 1
+    else
+        echo "Advanced only $got of $days day(s) -- $moved of" \
+             "$(( days * TICKS_PER_DAY )) ticks [$start -> $now]." >&2
+        echo "Treat anything below as covering that shorter span." >&2
+    fi
+    echo
+    echo "WHAT YOUR DWARVES DID:"
+    n_now=$(wc -l < "$feed" 2>/dev/null || echo 0)
+    if [ "$n_now" -gt "${feed_start:-0}" ]; then
+        tail -n +$(( ${feed_start:-0} + 1 )) "$feed" \
+          | awk -F'\t' '{ printf "  [%s] %s -- %s\n", $1, $2, $3 }' \
+          | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; } | head -60
+        n=$(( n_now - ${feed_start:-0} ))
+        [ "$n" -gt 60 ] && echo "  ... and $(( n - 60 )) more"
+    else
+        echo "  (nobody started anything new)"
+    fi
+    echo
+    echo "WHAT HAPPENED:"
+    run_lua dfkit/events
+}
+
+anchor() {  # echoes "x y z" of the fortress anchor
+    run_lua dfkit/where | sed -n 's/^ANCHOR: \([0-9]*\),\([0-9]*\),\([0-9]*\).*/\1 \2 \3/p'
+}
+
+# name -> quickfort symbol, width, height, where
+build_spec() {
+    case "$1" in
+      depot)       echo "D 5 5 surface" ;;
+      still)       echo "wl 3 3 under" ;;
+      farm)        echo "p 3 3 under" ;;
+      carpenter)   echo "wc 3 3 under" ;;
+      mason)       echo "wm 3 3 under" ;;
+      craftsdwarf) echo "wr 3 3 under" ;;
+      kitchen)     echo "wz 3 3 under" ;;
+      butcher)     echo "wu 3 3 under" ;;
+      fishery)     echo "wh 3 3 under" ;;
+      smith)       echo "wf 3 3 under" ;;
+      *) return 1 ;;
+    esac
+}
+
+# Gate for verbs that drive DFHack plugins directly and so never pass through
+# util.require_fort(). Fails closed: if we cannot confirm which fortress is
+# loaded, we do not act on it.
+require_site() {
+    local out
+    out=$(run_lua dfkit/sitecheck 2>&1)
+    case "$out" in
+        *SITE-OK*)     return 0 ;;
+        *SITE-NOFORT*) echo "ERROR: no fortress is loaded" >&2; return 1 ;;
+        *)             printf '%s\n' "$out" >&2; return 1 ;;
+    esac
+}
+
+# DF's save directory belongs to the DF PROCESS, not to dfk: it is derived from
+# that process's $HOME at launch and fixed for its lifetime. Read it from the
+# instance we are actually talking to, so `dfk-test` cannot write a test
+# fortress's save into the live save directory - which it did, once, because this
+# was a hardcoded path. dfhack.getSavePath() is no help; it reports a
+# Where this DF writes its saves. XDG_DATA_HOME is pinned to $DF/userdata by the
+# image, so this is exact rather than discovered. Getting it wrong is how every
+# backup came out hollow once (see the README), which is why it is stated in one
+# place and never guessed.
+df_savedir() { printf '%s/userdata/Bay 12 Games/Dwarf Fortress/save\n' "$DF"; }
+DFSAVE=$(df_savedir)
+
+# The X display this DF instance is drawing on, if any. Read from the process
+# itself so it cannot disagree with reality.
+df_display() {
+    local want="${DFHACK_PORT:-5000}" p d
+    [ -n "${DISPLAY:-}" ] && { printf '%s\n' "$DISPLAY"; return 0; }
+    for p in $(pgrep -x dwarfort 2>/dev/null); do
+        grep -qxz "DFHACK_PORT=$want" "/proc/$p/environ" 2>/dev/null || continue
+        d=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p' | head -1)
+        [ -n "$d" ] && { printf '%s\n' "$d"; return 0; }
+        return 1
+    done
+    return 1
+}
+
+REPORTS=$(fortpath harness-reports.md)
+
+# File a harness problem for a builder to read LATER. (JOURNAL 49)
+#
+# This exists so a player-mode agent that is fighting the tooling can say so in
+# one line, instead of the maintainer reconstructing it from an hour of
+# transcript afterwards. The value is entirely in the writing-down; most reports
+# will be read, judged not worth acting on, and left.
+#
+# The failure this must not create is an agent that files a report and then
+# waits - for an acknowledgement, or for someone to fix the harness mid-game.
+# Nobody is listening while the game runs. So this returns immediately, says so
+# in the words the agent reads back, and collects the context itself: the game
+# date, the screen, and what is currently failing, so the report is useful
+
+cmd_pending() {
+    require_site || return 1
+    # buildingplan holds queued buildings until their materials exist. The job
+    # sits suspended and nothing surfaces it, so "queued" reads as "done" while
+    # the building is never actually constructed.
+    local bp
+    bp=$(run_lua buildingplan 2>/dev/null | sed -n '/Waiting for/,$p')
+    if [ -n "$bp" ]; then
+        echo "WAITING ON MATERIALS:"
+        printf '%s\n' "$bp" | sed 's/^/  /'
+        echo "  These buildings are queued but WILL NOT be built until the"
+        echo "  materials exist. Cancel some, or produce more (fell trees for logs)."
+    else
+        echo "NOTHING BLOCKED: no buildings are waiting on materials."
+    fi
+}
+
+cmd_trade() {
+    case "${1:-status}" in
+      open)
+        # Sequenced from bash: a script cannot wait for the game between clicks,
+        # so each step is its own invocation with a frame in between.
+        run_lua dfkit/tradeopen >/dev/null 2>&1; sleep 0.8
+        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.5
+        local f
+        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+        case "$f" in
+          *TradeDepot*) ;;
+          *) echo "ERROR: depot sheet did not open (focus: $f)" >&2; return 1 ;;
+        esac
+        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+        run_lua dfkit/guipoke click "| Trade" 2>&1; sleep 0.8
+        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+        if run_lua dfkit/istrading 2>/dev/null | grep -q 'TRADE OPEN'; then
+            echo "TRADE SCREEN OPEN (focus: $f)"
+        else
+            echo "ERROR: clicked Trade but the trade screen did not open (focus: $f)" >&2
+            return 1
+        fi
+        ;;
+      *) run_lua dfkit/trade "$@" ;;
+    esac
+}
+
+# Move the REAL mouse pointer onto a screen cell.
+#
+# Writing gps.mouse_* does not hover: DF overwrites it from its own pointer read
+# every frame, so the highlight never moves and a click lands on whatever was
+# already under the cursor. Menu rows, list items and the embark rectangle are
+# all drawn under the HOVERED cell, so none of them can be driven without a real
+# cursor. Both instances run on a virtual display for this reason (JOURNAL 41).
+#
+# The pixel mapping is calibrated each time rather than assumed: ask DF where it
+# thinks the pointer is, ask xdotool where it actually is, and solve the offset.
+# A hardcoded margin broke the moment the window size changed.
+gui_hover() {   # gui_hover <cell-x> <cell-y>
+    local x="${1:-}" y="${2:-}"
+    case "$x$y" in ''|*[!0-9]*) echo "usage: dfk gui hover <x> <y>" >&2; return 2;; esac
+    local disp; disp=$(df_display) || {
+        echo "ERROR: this DF instance has no display, so the pointer cannot move." >&2
+        echo "       Hover-driven menus need one (see /opt/JOURNAL.md 41)." >&2
+        return 1; }
+
+    # Derive pixels-per-cell from the WINDOW, not from gps.tile_pixel_*. DF
+    # reports 8x12 while actually rendering 160 cells into a 1200px window -
+    # 7.5px each - so trusting the reported tile size drifts a cell at the far
+    # side and puts the last columns off screen entirely.
+    local cal cw ch
+    cal=$(run_lua dfkit/mousecal 2>/dev/null | tr -d '\r')
+    cw=$(printf '%s' "$cal" | sed -n 's/.*win=\([0-9]*\),.*/\1/p')
+    ch=$(printf '%s' "$cal" | sed -n 's/.*win=[0-9]*,\([0-9]*\).*/\1/p')
+    [ -n "$cw" ] || { echo "ERROR: could not read DF's window size" >&2; return 1; }
+
+    local wid geo wx wy ww wh
+    wid=$(DISPLAY="$disp" xdotool getmouselocation --shell 2>/dev/null | sed -n 's/^WINDOW=//p')
+    geo=$(DISPLAY="$disp" xdotool getwindowgeometry "$wid" 2>/dev/null)
+    wx=$(printf '%s' "$geo" | sed -n 's/.*Position: \([0-9-]*\),.*/\1/p')
+    wy=$(printf '%s' "$geo" | sed -n 's/.*Position: [0-9-]*,\([0-9-]*\) .*/\1/p')
+    ww=$(printf '%s' "$geo" | sed -n 's/.*Geometry: \([0-9]*\)x.*/\1/p')
+    wh=$(printf '%s' "$geo" | sed -n 's/.*Geometry: [0-9]*x\([0-9]*\).*/\1/p')
+    [ -n "$ww" ] || { echo "ERROR: could not read the DF window geometry" >&2; return 1; }
+
+    # cell centre, in real screen pixels
+    local tx ty
+    tx=$(( wx + (2 * x + 1) * ww / (2 * cw) ))
+    ty=$(( wy + (2 * y + 1) * wh / (2 * ch) ))
+    DISPLAY="$disp" xdotool mousemove "$tx" "$ty" 2>/dev/null || {
+        echo "ERROR: xdotool mousemove failed" >&2; return 1; }
+
+    # Verify. A hover one row off picks the wrong list row silently, because the
+    # click still succeeds - it just acts on the neighbour.
+    local try mx my
+    for try in 1 2 3; do
+        sleep 0.4
+        cal=$(run_lua dfkit/mousecal 2>/dev/null | tr -d '\r')
+        mx=$(printf '%s' "$cal" | sed -n 's/.*mouse=\([0-9-]*\),.*/\1/p')
+        my=$(printf '%s' "$cal" | sed -n 's/.*mouse=[0-9-]*,\([0-9-]*\) .*/\1/p')
+        [ "$mx" = "$x" ] && [ "$my" = "$y" ] && { echo "hovering cell $x,$y (pixel $tx,$ty)"; return 0; }
+        tx=$(( tx + (x - mx) * ww / cw )); ty=$(( ty + (y - my) * wh / ch ))
+        DISPLAY="$disp" xdotool mousemove "$tx" "$ty" 2>/dev/null
+    done
+    echo "ERROR: could not put the cursor on cell $x,$y (DF reports $mx,$my)" >&2
+    return 1
+}
+
+# Hover a cell and then click it, with a frame between. This is what list rows
+# and menu entries need: the row under the cursor is the one that gets picked.
+gui_pick() {    # gui_pick <cell-x> <cell-y>
+    gui_hover "$@" || return 1
+    sleep 0.6
+    run_lua dfkit/guipoke clickhere
+}
+
+cmd_gui() {
+    case "${1:-buttons}" in
+      hover)  shift; gui_hover "$@" ;;
+      pick)   shift; gui_pick "$@" ;;
+      dismiss)
+        run_lua dfkit/guipoke dismiss ;;
+      flow)
+        # Each step is its own invocation: the game needs a frame between clicks
+        # and a script cannot wait for one from inside.
+        shift
+        local step ok=1
+        for step in "$@"; do
+            local out
+            run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+            out=$(run_lua dfkit/guipoke click "$step" 2>&1)
+            printf '%s\n' "$out"
+            if printf '%s' "$out" | grep -q 'DFKIT-ERROR'; then
+                echo "  flow stopped at: $step" >&2
+                ok=0; break
+            fi
+            sleep 0.6
+        done
+        [ "$ok" = 1 ] || return 1
+        echo "flow complete"
+        ;;
+      click)
+        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+        run_lua dfkit/guipoke "$@" ;;
+      *) run_lua dfkit/guipoke "$@" ;;
+    esac
+}
+
+cmd_chop() {
+    local n="${1:-20}"
+    case "$n" in ''|*[!0-9]*) echo "usage: dfk chop [number of trees]" >&2; return 2;; esac
+    local out at
+    out=$(run_lua dfkit/chop "$n") || return 1
+    at=$(printf '%s' "$out" | sed -n 's/^AT: //p')
+    [ -z "$at" ] && { printf '%s\n' "$out" >&2; return 1; }
+    echo "Marking $(printf '%s' "$out" | sed -n 's/^TREES: //p') tree(s) to be cut down."
+    run_lua quickfort run dfkit_chop.csv -c "$at" | explain_dig
+    echo "  Wood arrives only after a dwarf actually fells them - \`dfk run\` a few days,"
+    echo "  then check \`dfk materials\`."
+}
+
+cmd_build() {
+    local what="${1:-}"
+    if [ -z "$what" ] || ! spec=$(build_spec "$what"); then
+        echo "usage: dfk build <thing> [x,y,z]" >&2
+        echo "  things: depot still farm carpenter mason craftsdwarf kitchen butcher fishery smith" >&2
+        return 2
+    fi
+    shift
+    read -r sym w h where <<<"$spec"
+
+    local pos="${1:-}"
+    if [ -z "$pos" ]; then
+        local corner
+        corner=$(run_lua dfkit/findspot "$w" "$h" "$where") || return 1
+        printf '%s' "$corner" | grep -q '^[0-9]' || { echo "$corner" >&2; return 1; }
+        # DF anchors a multi-tile building at its CENTRE, but findspot reports
+        # the top-left of the free area. Passing the corner makes the building
+        # straddle unchecked ground and silently fail as "unsuitable tiles".
+        local cx cy cz
+        IFS=, read -r cx cy cz <<<"$corner"
+        pos="$(( cx + (w - 1) / 2 )),$(( cy + (h - 1) / 2 )),$cz"
+        echo "Placing the $what at $pos."
+    fi
+
+    if ! printf '#build label(%s) %s\n%s\n' "$what" "$what" "$sym" > "$BP/dfkit_build_$what.csv" 2>/dev/null; then
+        echo "ERROR: cannot write $BP/dfkit_build_$what.csv" >&2
+        echo "  Refusing to continue: a stale blueprint would be applied instead," >&2
+        echo "  which looks like success and builds the wrong thing." >&2
+        return 1
+    fi
+    run_lua quickfort run "dfkit_build_$what.csv" -c "$pos" | explain_build
+
+    # buildings need materials; a missing one shows up as a silent suspended job
+    local logs
+    logs=$(run_lua dfkit/materials 2>/dev/null | sed -n 's/^LOGS: //p')
+    if [ "$what" = "depot" ] && [ "${logs:-0}" -lt 3 ] 2>/dev/null; then
+        echo "  !! A trade depot needs 3 logs and you have ${logs:-0}."
+        echo "     Nobody will build it until there is wood. Trees are sparse here;"
+        echo "     you may need to fell some first."
+    fi
+    echo "  Dwarves build on their own schedule - use \`dfk run\` to let them work,"
+    echo "  then \`dfk events\` to see if it was cancelled for want of materials."
+}
+
+explain_build() {
+    sed -e 's/^run .*successfully completed$/(order accepted)/' \
+        -e 's/^Blueprint statistics:$//' \
+        -e 's/Buildings designated: \(.*\)/  \1 building(s) queued for construction./' \
+        -e 's/Tiles that could not be designated for building: \(.*\)/  \1 tile(s) rejected - blocked or unexcavated./' \
+        -e 's/Unsuitable tiles for building: \(.*\)/  \1 tile(s) unsuitable - the ground there will not take this building./' \
+      | grep -v '^$'
+}
+
+explain_dig() {  # rewrite quickfort's counts into something not misleading
+    sed -e 's/^run .*successfully completed$/(order accepted)/' \
+        -e 's/^Blueprint statistics:$//' \
+        -e 's/Tiles designated for digging: \(.*\)/  \1 new tile(s) marked for digging./' \
+        -e 's/Tiles that could not be designated for digging: \(.*\)/  \1 tile(s) were skipped - almost always because they are ALREADY DUG. This is normal, not a failure. Run `dfk look` to see what actually exists./' \
+        -e 's/Tiles undesignated for digging: \(.*\)/  \1 tile(s) unmarked./' \
+      | grep -v '^$'
+}
+
+cmd_dig() {
+    local what="${1:-home}"; shift || true
+    local ax ay az
+    read -r ax ay az < <(anchor)
+    [ -z "${az:-}" ] && { echo "ERROR: could not locate the fortress" >&2; return 1; }
+    case "$what" in
+      home)
+        # A down stair carved from the surface floor, then a hall on the soil
+        # layer beneath it. Surface tiles are FLOOR and cannot be mined; only a
+        # stair gets you underground. Everything dug must connect to this.
+        if ! : > "$BP/dfkit_home.csv" 2>/dev/null; then
+            echo "ERROR: cannot write $BP/dfkit_home.csv - refusing to apply a stale blueprint" >&2
+            return 1
+        fi
+        cat > "$BP/dfkit_home.csv" <<'CSV'
+#dig label(home) starter fortress: stairway down and a hall
+j
+#>
+i,d,d,d,d,d,d
+d,d,d,d,d,d,d
+d,d,d,d,d,d,d
+d,d,d,d,d,d,d
+CSV
+        echo "Carving a stairway down at $ax,$ay,$az and a hall beneath it."
+        run_lua quickfort run dfkit_home.csv -c "$ax,$ay,$az" | explain_dig
+        ;;
+      deeper)
+        local n="${1:-3}"
+        case "$n" in ''|*[!0-9]*) echo "usage: dfk dig deeper <levels>" >&2; return 2;; esac
+        if ! : > "$BP/dfkit_deeper.csv" 2>/dev/null; then
+            echo "ERROR: cannot write $BP/dfkit_deeper.csv - refusing to apply a stale blueprint" >&2
+            return 1
+        fi
+        { echo "#dig label(deeper) extend the stairway"
+          echo "i"
+          for _ in $(seq 2 "$n"); do echo "#>"; echo "i"; done
+        } > "$BP/dfkit_deeper.csv"
+        echo "Extending the stairway $n level(s) below $az."
+        run_lua quickfort run dfkit_deeper.csv -c "$ax,$ay,$((az-1))" | explain_dig
+        ;;
+      *) echo "usage: dfk dig home | dfk dig deeper <levels>" >&2; return 2 ;;
+    esac
+}
+
+cmd_apply() {  # cmd_apply run|undo <blueprint> [x,y,z] [extra args]
+    local mode="$1"; shift
+    local verb="apply"; [ "$mode" = "undo" ] && verb="undo"
+    local bp="${1:-}"; shift || true
+    [ -z "$bp" ] && {
+        echo "usage: dfk $verb <blueprint> [x,y,z] [-n /label]" >&2
+        echo "  e.g. dfk $verb library/dreamfort.csv -n /central_stairs" >&2
+        echo "  to dig a starter fort instead, use: dfk dig home" >&2
+        return 2; }
+    local pos="" rest=()
+    for a in "$@"; do
+        if [ -z "$pos" ] && printf '%s' "$a" | grep -qE '^[0-9]+,[0-9]+,[0-9]+$'; then
+            pos="$a"
+        else rest+=("$a"); fi
+    done
+    set -- ${rest+"${rest[@]}"}
+    if [ -n "$pos" ]; then :
+    else
+        pos=$(run_lua dfkit/where | sed -n 's/^ANCHOR: \([0-9,]*\) .*/\1/p')
+        [ -z "$pos" ] && { echo "ERROR: could not determine a position" >&2; return 1; }
+        echo "(no position given; using the fortress anchor $pos)"
+    fi
+    run_lua quickfort "$mode" "$bp" -c "$pos" "$@" | explain_dig
+}
+
+# The fortress's running history. Player mode reaches the chronicle through this
+# verb rather than a filesystem path: which file it is depends on which fortress
+# is active, and that is plumbing the player-facing model should never have to
+# hold. Entries are stamped with the in-game date, not the wall clock - the
+
+case "${1:-help}" in
+    status)   shift; run_lua dfkit/status ;;
+    dwarves)  shift; run_lua dfkit/dwarves ;;
+    events)   shift; run_lua dfkit/events "$@" ;;
+    run)      shift; cmd_run "$@" ;;
+    pause)    shift; run_lua dfkit/pause ;;
+    top)      shift; run_lua dfkit/toplevel ;;
+    delta)    shift; run_lua dfkit/delta "$@" ;;
+    unpause)  shift; run_lua dfkit/unpause ;;
+    where)    shift; run_lua dfkit/where ;;
+    look)     shift; run_lua dfkit/look ;;
+    blueprints) shift; run_lua quickfort list "$@" ;;
+    dig)      shift; cmd_dig "$@" ;;
+    build)    shift; cmd_build "$@" ;;
+    chop)     shift; cmd_chop "$@" ;;
+    dwarf)    shift; run_lua dfkit/dossier "$@" ;;
+    trade)    shift; cmd_trade "$@" ;;
+    gui)      shift; cmd_gui "$@" ;;
+    materials) shift; run_lua dfkit/materials && cmd_pending ;;
+    pending)  shift; cmd_pending ;;
+    stuck)    shift; run_lua dfkit/stuck "$@" ;;
+    audit)    shift; run_lua dfkit/jobaudit "$@" ;;
+    cancel)   shift; run_lua dfkit/jobcancel "$@" ;;
+    report)   shift; cmd_report "$@" ;;
+    findspot) shift; run_lua dfkit/findspot "$@" ;;
+    apply)    shift; cmd_apply run "$@" ;;
+    undo)     shift; cmd_apply undo "$@" ;;
+    raw)      shift; run_lua "$@" ;;
+    help|--help|-h)
+        cat <<'HELP'
+dfk - control the fortress.
+
+  dfk status          how the fortress is doing right now
+  dfk dwarves         who is alive and what they are doing
+  dfk dwarf <name>    everything known about one dwarf: skills, temperament,
+                      and what they are feeling and why
+  dfk events          what has happened since you last looked  <- narrate from this
+  dfk events all      the entire event log from the beginning
+  dfk run <days>      let the world run for N days, then report what happened
+  dfk pause           freeze time
+  dfk unpause         let time run
+  dfk save            save the fortress
+  dfk where           the fortress anchor point
+  dfk look            what has ACTUALLY been dug - check this before concluding
+                      that an order failed
+  dfk blueprints [q]  list ready-made fortress blueprints
+  dfk dig home        carve a stairway down and a hall - START HERE
+  dfk dig deeper <n>  extend the stairway n levels further down
+  dfk trade [status|request|open|goods]
+                      drive the trade depot interface
+  dfk gui building <id|type>     select a building, open its menu
+  dfk gui screen      the whole screen as numbered rows (how to find a list row)
+  dfk gui buttons     what controls are on screen right now
+  dfk gui click <label>          press one control, verified
+  dfk gui flow <label> <label>   press several in order, stopping on failure
+  dfk build <thing>   build it: depot still farm carpenter mason craftsdwarf
+                      kitchen butcher fishery smith  (finds a spot for you)
+  dfk chop [n]        cut down n nearby trees - THE way to get logs
+  dfk materials       what you have to build WITH, and what is blocked
+  dfk pending         buildings queued but stuck waiting for materials
+  dfk doctor          check the harness is not lying to you
+  dfk fort            which fortress is active
+  dfk forts           list fortresses
+  dfk newfort <name>  start a fresh one (own state, narrative, chronicle)
+  dfk wiki [topic]    how the GAME works (brewing, farming, trade, moods...)
+  dfk wiki -s <text>  search that
+  dfk said [n]        the last n lines the player was actually told
+  dfk chronicle       this fortress's history
+  dfk chronicle add <text>   append to it, stamped with the in-game date
+  dfk playbook        what to do in the first year of this fort
+  dfk fort --path <f> resolve a path inside the active fortress
+  dfk stuck           jobs that keep failing, and DF's own reason why
+  dfk cancel <bld> [i]  cancel a queued job WITHOUT leaving the building
+                      pointing at freed memory (plain removeJob can crash DF)
+  dfk audit           scan for job corruption of the kinds that kill the game
+  dfk report <text>   file a harness problem for a builder to read later
+                      (no reply comes; keep playing)
+  dfk saves           every save on disk, and which fortress each belongs to
+  dfk embark <name>   generate a world and start a new fortress (minutes)
+  dfk load <fort>     load a fortress (restarts DF; --save-first to keep this one)
+  dfk test [0-3]      the harness's own test suite
+  dfk apply <bp> [x,y,z]   build/dig a blueprint into the world
+  dfk undo  <bp> [x,y,z]   take it back
+  dfk raw <cmd>       run any DFHack command directly
+
+DFHack is the real interface; these verbs are shortcuts over it. When no verb
+fits, use `dfk raw <command>`, or run Lua against the live game with
+`$DFKIT/lib/dfeval`.
+
+Anything you tell the player must come from a command you actually ran.
+HELP
+        ;;
+    *) echo "unknown verb: $1  (try: dfk help)" >&2; exit 2 ;;
+esac

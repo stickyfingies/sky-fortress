@@ -6,6 +6,7 @@ running instead of killing it. See README for the docker command; a DF or
 DFHack version bump should be treated as suspect until this passes.
 """
 import asyncio, json, sys
+from pathlib import Path
 import aiohttp
 
 BASE = 'http://127.0.0.1:8080'
@@ -103,7 +104,12 @@ async def main():
 
         # 7. FAIL-SAFE: if the save cannot even be attempted, DF must be left
         #    ALIVE. Break dfhack-run to force the failure for real.
-        dfhack.RUN.chmod(0o644)
+        #    The break is a flag file the harness's dfhack-run shim watches, not
+        #    a chmod of the real binary: root owns the install tree now, and the
+        #    server is a separate process, so neither a chmod nor a reference
+        #    swap from here would reach it. See scripts/local-container.py.
+        broken = Path('/tmp/dfhack-run.broken')
+        broken.touch()
         try:
             await ws2.close()
             await asyncio.sleep(8)
@@ -113,7 +119,7 @@ async def main():
                   'Unattended save failed' in (state['error'] or ''), repr(state['error']))
             check('an unconfirmed save is never safeToStop', state['safeToStop'] is False)
         finally:
-            dfhack.RUN.chmod(0o755)
+            broken.unlink(missing_ok=True)
         check('DF survived the failed park', (await dfhack.probe())['map'] is False)
 
         # 8. no fortress loaded -> nothing to lose, so park instead of billing

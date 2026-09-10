@@ -8,12 +8,18 @@ import asyncio
 from contextlib import suppress
 import json
 import os
+from pathlib import Path
 import re
 import time
 
 import saves
 
-RUN = saves.ROOT / 'dfhack-run'
+# The RPC client binary. Overridable so a test can substitute a shim that can be
+# made to fail on demand: the install tree is root-owned (see the Dockerfile), so
+# a test running as `dwarf` can no longer break the real one in place, and
+# "a save that cannot be confirmed leaves DF running" is too important to stop
+# testing. Production never sets it.
+RUN = Path(os.environ.get('DFHACK_RUN') or saves.ROOT / 'dfhack-run')
 # quicksave only *requests* a save; DF consumes the request on a world tick and
 # then writes for a while. Large forts are slow, so allow generous headroom.
 SAVE_TIMEOUT = float(os.environ.get('SAVE_TIMEOUT', 300))

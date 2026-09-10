@@ -1,0 +1,6 @@
+#!/bin/bash
+# Render DF's tile buffer as text (builder mode; headless still draws to it).
+L=/opt/dfkit/lib
+{ cat $L/lib_screen.lua
+  echo 'p("focus: "..table.concat(dfhack.gui.getCurFocus(true), " | "))'
+  echo 'for _,r in ipairs(SCREEN()) do p(r) end'; } | $L/../lib/dfeval
