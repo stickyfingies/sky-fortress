@@ -283,7 +283,8 @@ screen_gated() {
     echo "ERROR: \`$*\` drives DF's own interface, and this harness cannot do" >&2
     echo "  that yet: the game is on someone's screen, and nothing decides who" >&2
     echo "  holds the cursor. It did NOT happen." >&2
-    echo "  Everything else works -- dig, build, zone, orders, look, stuck, run." >&2
+    echo "  Everything that reads or designates through the structs still works" >&2
+    echo "  -- dig, build, chop, apply, look, stuck, audit, run." >&2
     return 3
 }
 

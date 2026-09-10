@@ -43,7 +43,7 @@ Every turn is either visibly running or has an exit status. A turn that could no
 
 When a turn ends the fortress is saved and uploaded before the turn is released, so the work a turn did with nobody watching is not left riding on the container staying up. A save that cannot happen does not fail the turn; the turn ran either way, and the record says which.
 
-**The agent does not drive the screen.** `dfk gui` and `dfk trade open|request|goods` refuse: this game is on a person's display while the agent works, and nothing yet decides which of them holds the cursor. The cursor lock and the pause protocol are the next piece of work. Everything else — dig, build, zone, orders, look, stuck, run — is struct-path and unaffected.
+**The agent does not drive the screen.** `dfk gui` and `dfk trade open|request|goods` refuse: this game is on a person's display while the agent works, and nothing yet decides which of them holds the cursor. The cursor lock and the pause protocol are the next piece of work. Everything else — dig, build, chop, apply, look, stuck, audit, run, and the DFHack plugins behind them — is struct-path and unaffected.
 
 **The container still has no internet.** `enableInternet` is false; the agent reaches OpenRouter through the Worker's outbound interception, which forwards exactly one host and two paths and nothing else. Set the key with `npx wrangler secret put OPENROUTER_API_KEY`; without it the container says so at startup and turns refuse to run.
 

@@ -117,8 +117,9 @@ from Lua that moves the mouse, presses a key or opens a sheet. Those verbs
 refuse, and they are right to.
 
 Everything you actually need goes through the structs instead — `dfk dig`,
-`build`, `zone`, `orders`, `look`, `stuck`, `run`. If a thing genuinely cannot
-be done without the screen, say so and say why; do not go round it.
+`build`, `chop`, `apply`, `look`, `stuck`, `audit`, `run`, and the DFHack
+plugins directly for anything `dfk` has no verb for. If a thing genuinely
+cannot be done without the screen, say so and say why; do not go round it.
 
 **When a command dies instead of answering.** If `dfk` tells you dfhack-run
 died on a signal, or timed out, that is NOT an empty result and the thing you
