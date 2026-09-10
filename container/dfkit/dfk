@@ -77,7 +77,7 @@ cmd_run() {   # advance N game days
     # into the active fortress's state, so a late check still leaves one
     # fortress's work recorded as another's.
     require_site || return 1
-    local start target now waited
+    local start target now waited prev
     start=$(run_lua dfkit/tick) || return 1
     [ "$start" = "-1" ] && { echo "ERROR: no fortress loaded" >&2; return 1; }
     target=$(( start + days * TICKS_PER_DAY ))
@@ -98,7 +98,7 @@ cmd_run() {   # advance N game days
     run_lua dfkit/jobwatch >/dev/null 2>&1     # baseline snapshot
     run_lua dfkit/fastforward "${PLAY_FPS:-300}" >/dev/null
     run_lua dfkit/unpause >/dev/null || return 1
-    waited=0
+    waited=0; prev=$start
     while [ "$waited" -lt $(( days * 60 + 200 )) ]; do
         # sample as fast as the RPC allows; at 300fps a game day is ~4s, so this
         # catches dwarves picking up and finishing work instead of flying past it
@@ -106,6 +106,16 @@ cmd_run() {   # advance N game days
         sleep 0.3; waited=$(( waited + 1 ))
         now=$(run_lua dfkit/tick) || return 1
         [ "$now" -ge "$target" ] && break
+        # DF RE-PAUSES ITSELF, and unpausing once is not enough. Any
+        # announcement does it -- and a fortress that has just been loaded
+        # always has one waiting: "You have arrived", the weather clearing, a
+        # job cancelled for want of a barrel. Unpausing once and then only
+        # WATCHING burns the whole window and reports TIME DID NOT PASS about a
+        # fortress that runs perfectly well; that is what the first turn after
+        # every restore looked like. If the clock has not moved since the last
+        # sample, the game is paused again -- so unpause it again.
+        [ "$now" = "$prev" ] && run_lua dfkit/unpause >/dev/null 2>&1
+        prev=$now
     done
     run_lua dfkit/pause >/dev/null
     run_lua dfkit/fastforward 100 >/dev/null

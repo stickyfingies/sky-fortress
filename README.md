@@ -72,69 +72,78 @@ Requires Node.js, Docker, an authenticated Wrangler, and a Cloudflare account wi
 npm ci
 npm run types
 npm run check
-docker build -t cloud-fortress:local .
-docker run --rm cloud-fortress:local python3 /app/test_saves.py
-npm run dev
 ```
 
-`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — and the turn runner around it: that a turn always ends up either running or exited, that the save happens before the fortress is released, and that a turn the container died under is closed out at startup. DF, HTTP and the agent are all stubbed; run either with `docker run --rm cloud-fortress:local python3 /app/test_turns.py`.
+`npm run check` is the gate. It builds the image and runs everything that needs neither a fortress, a browser, nor money — about thirty seconds — and it is what should pass before a deploy. The tiers are about **cost**, not importance, and each one is a `scripts/check.sh` argument:
 
-`test_agent.py` covers the line between the agent and the harness. There are two unprivileged users in this image on purpose — DF runs as `dwarf`, the model runs as `agent`, and they share the `harness` group and one directory — because an agent given nowhere to put a throwaway script once wrote 23 of them into `dfhack-config/scripts/` in 23 minutes, and every one became a DFHack command the next turn inherited. It asserts the refusals from the agent's side and the sharing from both sides, and that a turn with no key stops loudly and still does its housekeeping. It calls no model, so it costs nothing:
+| | what it needs | what it proves |
+|---|---|---|
+| **0** | nothing | the Worker compiles |
+| **1** | Docker | the image builds, opens its port on a *runtime* filesystem, and its logic holds: R2 chunking, the park lifecycle, the turn runner, `wait_for_save`, and the line between the two principals |
+| **2** | Docker + a fixture save | the fortress verbs, the clock, the save round trip, and `doctor`, against a real DF with a real fortress loaded |
+| **3** | a browser, or money | the page and the tab split under Chromium; and, only when named, one real model turn |
 
 ```sh
-docker run --rm --user root cloud-fortress:local python3 /app/test_agent.py
+npm run check              # 0 and 1 -- the pre-deploy gate
+npm run check:fortress     # 2, needs FIXTURE=/path/to/save.tar.gz
+npm run check:browser      # 3, browser only
+npm run check:all          # everything
+PLAY_LIVE=1 LIVE_KEY=/path/to/openrouter.key npm run check:browser   # spends money
 ```
 
-It runs as root, which neither principal is, so that a refusal is a refusal by the filesystem rather than by `sudo`. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump. `PLAY_BIN=/bin/echo` puts a two-word stub where the agent goes, so the turn endpoint is exercised over real HTTP without a model, a key, or a token of anyone's credit:
+Two rules the runner enforces, because both failures print in the same green as a pass: a tier that was **asked for** and cannot run (no fixture, no key) **fails** rather than skipping, and a run that examined nothing fails.
 
-```sh
-docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 -e PLAY_BIN=/bin/echo \
-  -v "$PWD/scripts/local-container.py:/harness.py:ro" cloud-fortress:local \
-  bash -c 'python3 /harness.py & sleep 1; python3 /app/test_integration.py'
-```
+### What each tier is actually checking
 
-Neither test loads a fortress. A third one does:
+**Tier 1.** `test_saves.py` covers chunking, checksums and commit-last publishing. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — and the turn runner around it: that a turn always ends up either running or exited, that the save happens before the fortress is released, and that a turn the container died under is closed out at startup. `test_dfhack.py` covers `wait_for_save`'s state machine, which decides whether a fortress is safely on disk. DF, HTTP and the agent are all stubbed.
 
-```sh
-docker run --rm -e SAVE_URL=http://127.0.0.1:8090 \
-  -v /path/to/fixture.tar.gz:/fixture.tar.gz:ro cloud-fortress:local \
-  python3 /app/test_fortress.py
-```
+`test_agent.py` covers the line between the agent and the harness. There are two unprivileged users in this image on purpose — DF runs as `dwarf`, the model runs as `agent`, and they share the `harness` group and one directory — because an agent given nowhere to put a throwaway script once wrote 23 of them into `dfhack-config/scripts/` in 23 minutes, and every one became a DFHack command the next turn inherited. It asserts the refusals from the agent's side and the sharing from both sides, and that a turn with no key stops loudly and still does its housekeeping. It runs as root, which neither principal is, so that a refusal is a refusal by the filesystem rather than by `sudo`. It calls no model, so it costs nothing.
 
-`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that the `dfeval` Lua bridge and the turn's scratch script path work against it, that `dfk report` files, that the screen verbs refuse audibly while the struct-path half of the same verb still answers, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged *and still writable by both principals*. It fails loudly without a fixture rather than skipping.
+`scripts/boot-check.sh` boots the image with `--tmpfs /run` and a key present and requires an answer on port 8080. That is not a general smoke test: it reproduces one deploy that failed because `/run` is a fresh tmpfs in the deployed runtime, so a directory the Dockerfile creates there at build time is simply absent at run time. Every test on this machine was green, and the platform reported only "crashed while checking for ports".
 
-A fourth calls a real model, and is the only test that costs money:
+**Tier 2.** `test_integration.py` runs the server against a real DF + DFHack process with a stub R2 and `PLAY_BIN=/bin/echo` where the agent goes, so the whole turn endpoint is exercised over real HTTP — 202, the record, the report, the `=== exit N ===` marker, the release — with no model in it. It is the check that matters after a version bump.
 
-```sh
-docker run --rm -e PLAY_LIVE=1 \
-  -v /path/to/fixture.tar.gz:/fixture.tar.gz:ro \
-  -v /path/to/openrouter.key:/live-key:ro \
-  cloud-fortress:local python3 /app/test_live.py
-```
-
-`test_live.py` is the play-test for the thing everything else stubs out: an instruction in English reaching a model, coming back as tool calls, and changing the fortress. It refuses without `PLAY_LIVE=1`. It also stands up the deployed key arrangement — the Worker's outbound handler as a local bridge, a placeholder in the container — so the one path that cannot otherwise be seen before a deploy is exercised here. The key must be mounted readable by the game's user alone (uid 1001, mode 0600); that it is unreadable to the agent is asserted, and so is the fact that every request the turn made carried the placeholder.
+`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that the `dfeval` Lua bridge and the turn's scratch script path work against it, that `dfk report` files, that the screen verbs refuse audibly while the struct-path half of the same verb still answers, that **time passes**, that `quicksave` completes with a fortress loaded, and that a backup-and-restore round trip brings the fortress anchor back unchanged *and still writable by both principals*. It fails loudly without a fixture rather than skipping.
 
 That last one is worth its own line. A restore runs as one user, `tarfile` extracting unprivileged cannot set ownership, and the `data` filter strips setgid — so a restore quietly hands the whole harness directory to whoever ran it. Nothing shows at restore time. It surfaces one turn later as an agent that can read the fortress's anchor and not update it, on a fortress that worked perfectly before it was put away. `saves.regroup_harness()` puts it back and the test asserts it did.
 
-### Not covered by automated tests
+**Tier 3.** `scripts/browser-smoke.mjs` tests login, game startup, the noVNC connection, and the tab split with Chromium — including the one hazard the split has: the screen must keep its box on the Agent tab and come back the same size, and the viewer count must not drop, because a viewer count of zero starts the park countdown under a player who is still there. `SMOKE_TURN=1` additionally sends an instruction through the pane and follows it to its exit marker. `CHROMIUM=<path>` picks a system browser; otherwise Playwright's own download is used (`npx playwright install --with-deps chromium`). Set `TEST_ORIGIN` to target a deployment — but leave `SMOKE_TURN` off there, since it hands someone's fortress to the agent, and do not run any of it against a game someone is playing. The access key is read from `.dev.vars` and is not logged.
 
-DF still has no headless world generation or embark, so no test here *creates* a fortress — `test_fortress.py` restores one instead, which covers everything that needed a loaded map. The `quicksave` path with a fortress loaded is now tested, so the play-test this section used to demand is no longer the only evidence.
+`test_live.py` is the play-test for the thing everything else stubs out: an instruction in English reaching a model, coming back as tool calls, and changing the fortress. It refuses without `PLAY_LIVE=1` and is the only test that costs money. It also stands up the deployed key arrangement — the Worker's outbound handler as a local bridge, a placeholder in the container — so the one path that cannot otherwise be seen before a deploy is exercised here. The key must be mounted readable by the game's user alone (uid 1001, mode 0600); that it is unreadable to the agent is asserted, and so is the fact that every request the turn made carried the placeholder.
 
-**Only one test calls a model, and it is opt-in.** `test_live.py` runs a real turn against a real fortress and costs a few cents; nothing runs it by accident. Everything else stubs the agent out, and `test_agent.py` proves a turn refuses without a key and stops loudly rather than quietly.
-
-What else remains untested is the part with a person in it: that closing the last tab parks a **real** fortress and produces a snapshot that restores, end to end through the deployed service. `dfhack.py` fails closed if that misbehaves — an unconfirmed save leaves DF running rather than shutting it down — and the round trip is covered against a fixture, but neither is the same as watching it happen once.
-
-The latest Wrangler local outbound proxy timed out on this machine. The standalone Docker harness in `scripts/local-container.py` was used to test DF separately; the deployed Cloudflare outbound handler was verified through the live service's successful initial R2 lookup.
-
-For a new account, create the bucket named in `wrangler.jsonc`, deploy with `npm run deploy`, and set `ACCESS_TOKEN` with `npx wrangler secret put ACCESS_TOKEN`. Without that secret, the service returns 503 and never opens the game.
-
-`scripts/browser-smoke.mjs` tests login, game startup, the noVNC connection, and the tab split with local Chromium — including the one hazard the split has: the screen must keep its box on the Agent tab and come back the same size, and the viewer count must not drop, because a viewer count of zero starts the park countdown under a player who is still there. It exits non-zero when any of that fails.
+### `doctor`
 
 ```sh
-docker run -d --name ui -p 8099:8080 -e SAVE_URL=http://127.0.0.1:8090 -e PLAY_BIN=/bin/echo \
-  -v "$PWD/scripts/local-container.py:/harness.py:ro" cloud-fortress:local python3 /harness.py
-SMOKE_TURN=1 DIRECT_CONTAINER=1 TEST_ORIGIN=http://localhost:8099 node scripts/browser-smoke.mjs
+docker exec --user root <container> /app/dfkit/doctor
 ```
+
+Everything above runs against an image. `doctor` runs against an **instance**, and that is the whole point of it: this container's filesystem is not the image's. A save is restored into it out of R2 before anything else happens, by a process that is not the one that will play the game, and the restore can leave the shared harness directory owned by one principal with the setgid bit gone. Nothing shows at restore time.
+
+So `doctor` checks the invariants *here, now, after the restore*, and checks them by **doing** them — it becomes `dwarf` and it becomes `agent` and it writes a file — rather than by reading a mode bit off a directory. It refuses to run as anyone but root, because a probe that cannot switch user records nothing, does not fail, and passes. The rest is the same shape: a fortress that answers every query and cannot survive a tick, a building holding a pointer to a freed job, a blueprint the play user cannot overwrite so `dfk apply` reuses a stale one and reports success. Instruments that lie. It exits with the number of problems found; `--quick` skips the five seconds of game time the tick check costs.
+
+Tier 2 runs it last, against the fortress `test_fortress.py` has just restored — which is the state a player actually arrives at.
+
+### What was ported from the source harness's `doctor` and `selftest`, and what was not
+
+Most of both is about things Sky Fortress does not have. There is one fortress per container, so `/opt/forts/.active`, `fort --switch`, `newfort`, retirement and the whole multi-fortress binding property test have nothing to resolve; the narrative, chronicle, calendar and wiki checks belong to material this port deliberately excludes. What survived arrived in three ways:
+
+- **Already covered, and better.** That the harness is read-only to the play user, that the play user has scratch of its own, and that the scratch path is added *search-last* are all in `test_agent.py` and `test_fortress.py` — and the search-last one is checked behaviourally there (a scratch `status.lua` is written and must not answer `dfk status`) where the source only grepped its own source line for the flag.
+- **Ported into `doctor`.** The write probes, the save-directory ownership, the blueprint ownership, the `DANGLING` job audit, blocked materials, and the tick check.
+- **Newly covered in tier 2.** That time passes at all; that `dfk run` prints the tick range the *clock* shows rather than the one it was asked for; and that `dfk cancel` refuses a bad building id, and a missing argument, in words.
+
+That last group found two real bugs on its first run. `dfk cancel` with no arguments printed its usage and exited **0**, so a caller checking the status saw a successful cancellation of nothing. And `dfk run` unpaused the game exactly once: DF re-pauses itself on any announcement, a freshly loaded fortress always has one waiting ("You have arrived", the weather clearing, a job cancelled for want of a barrel), and the verb then spent its entire window watching a paused game and reported `TIME DID NOT PASS` about a fortress that runs perfectly well. That is what the first turn after every restore looked like. It now re-unpauses whenever the clock has not moved since the last sample.
+
+### Not covered by automated tests
+
+DF still has no headless world generation or embark, so no test here *creates* a fortress — `test_fortress.py` restores one instead, which covers everything that needed a loaded map.
+
+**Only one test calls a model, and it is opt-in.** Everything else stubs the agent out, and `test_agent.py` proves a turn refuses without a key and stops loudly rather than quietly.
+
+What remains untested is the part with a person in it: that closing the last tab parks a **real** fortress and produces a snapshot that restores, end to end through the deployed service. `dfhack.py` fails closed if that misbehaves — an unconfirmed save leaves DF running rather than shutting it down — and the round trip is covered against a fixture, but neither is the same as watching it happen once.
+
+The latest Wrangler local outbound proxy timed out on this machine. The standalone Docker harness in `scripts/local-container.py` was used to test DF separately; the deployed Cloudflare outbound handler was verified through the live service's successful initial R2 lookup and then by a real turn reaching OpenRouter through it.
+
+For a new account, create the bucket named in `wrangler.jsonc`, deploy with `npm run deploy`, and set `ACCESS_TOKEN` with `npx wrangler secret put ACCESS_TOKEN`. Without that secret, the service returns 503 and never opens the game.
 
 `CHROMIUM=<path>` picks a system browser; otherwise Playwright's own download is used (`npx playwright install --with-deps chromium`). `SMOKE_TURN=1` additionally sends an instruction through the pane and follows it to its exit marker — leave it off against a deployment, since it hands someone's fortress to the agent. Set `TEST_ORIGIN` to target a deployment. Do not run this against a game someone is playing. The access key is read from `.dev.vars` and is not logged.
 

@@ -198,6 +198,71 @@ async def main():
     check('dfk report files a harness issue', reports.is_file() and
           'the probe filed this' in reports.read_text(), filed.strip().splitlines()[:1])
 
+    # 2d. TIME MUST PASS -- and the verb must say so when it does not.
+    #
+    # A fortress can load, answer every check above, and still be unable to
+    # survive a single tick. That state reads as perfect health to all of them,
+    # because they only ever ask "is it alive?" and never "does it work?".
+    #
+    # `dfk run` is also the one verb whose success message could be computed
+    # from the request instead of the outcome -- it has returned "Advanced 1
+    # day(s)" having moved a single tick. So it is checked twice: that a normal
+    # advance moves the clock, and that the tick range it PRINTS is the range
+    # the clock actually shows.
+    def tick():
+        return int(re.sub(r'\D', '', dfk('raw', 'dfkit/tick')) or -1)
+
+    before = tick()
+    code, text = dfk_full('run', '1')
+    after = tick()
+    check('dfk run advances the clock', code == 0 and after > before,
+          f'rc={code} tick {before} -> {after}: {text.strip().splitlines()[:1]}')
+    check('the fortress is still alive after time passed', tick() >= 0)
+    check('dfk run reports the tick range the clock actually shows',
+          f'[tick {before} -> {after}]' in text, text.strip().splitlines()[:1])
+
+    # ...and now break the advance and require the failure to be reported as one.
+    #
+    # The stub goes in through addScriptPath(dir, TRUE) -- search-first, the
+    # very shadowing the harness forbids -- because that is the only way to
+    # replace a root-owned harness script from a test running as `dwarf`, and
+    # running this test as root would make the ownership checks below pass for
+    # the wrong reason. It is removed again in the same breath, and the check
+    # after proves the real script came back.
+    shadow = saves.ROOT / saves.HARNESS / 'scratch' / 'shadow' / 'dfkit'
+    shadow.mkdir(parents=True, exist_ok=True)
+    (shadow / 'unpause.lua').write_text('print("STUBBED tick=" .. df.global.cur_year_tick)\n')
+    front = shadow.parent
+    try:
+        subprocess.run(['/app/dfkit/lib/dfeval'], text=True, capture_output=True, timeout=60,
+                       input=f'print(dfhack.internal.addScriptPath("{front}", true))\n')
+        stubbed = dfhack.strip(await dfhack.run('dfkit/unpause'))
+        check('the stub is what unpause resolves to now', 'STUBBED' in stubbed, stubbed[:80])
+        dfk('raw', 'dfkit/pause')
+        code, text = dfk_full('run', '1')
+        check('dfk run reports failure when no time passes',
+              code != 0 and 'TIME DID NOT PASS' in text, f'rc={code}: {text.strip()[:160]}')
+    finally:
+        subprocess.run(['/app/dfkit/lib/dfeval'], text=True, capture_output=True, timeout=60,
+                       input=f'print(dfhack.internal.removeScriptPath("{front}"))\n')
+        shutil.rmtree(front, ignore_errors=True)
+    check('the real unpause came back',
+          'STUBBED' not in dfhack.strip(await dfhack.run('dfkit/unpause')))
+    dfk('raw', 'dfkit/pause')
+
+    # 2e. `dfk cancel` edits the job list by hand, so what it REFUSES matters
+    # more than what it does: the bug it exists to repair is a building holding
+    # a pointer to a freed job, and a cancel that guesses makes another one.
+    for args, want in ((('cancel', '999999'), 'no building'), (('cancel',), 'usage:')):
+        code, text = dfk_full(*args)
+        check(f'`dfk {" ".join(args)}` refuses in words', code != 0 and want in text,
+              f'rc={code}: {text.strip()[:120]}')
+    audit = dfk('audit')
+    check('dfk audit answers with a DANGLING count', 'DANGLING:' in audit,
+          audit.strip().splitlines()[:1])
+    check('no building in the fixture points at a freed job', 'DANGLING: 0' in audit,
+          [l for l in audit.splitlines() if l.startswith('DANGLING')])
+
     # 3. quicksave WITH a fortress loaded -- the path the README leaves untested
     try:
         origin = await dfhack.save_now()

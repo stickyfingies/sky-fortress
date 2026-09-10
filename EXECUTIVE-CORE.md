@@ -976,3 +976,53 @@ error. None of that had run before: the earlier bogus-key check left
 goes, so `test_integration.py` drives the whole endpoint over real HTTP — 202,
 the record, the report, the `=== exit N ===` marker, the release — with no model
 in it. Five mutations of the runner each fail exactly one test.
+
+### 10.8 What step 9 settled
+
+The tiers of §9.4 turned out to be a plan for a suite that had already been
+written a different way. Seven test files existed; what did not exist was
+anything that ran them. `npm run check` was `tsc --noEmit`, every real recipe
+was an eight-line `docker run` in the README, and the deploy that took the
+service down had a fully green suite behind it. `scripts/check.sh` is the gate
+those recipes should always have been, and its tiers are the source harness's —
+sorted by **cost**, not by importance, so the thirty-second one is the one that
+runs before a deploy.
+
+**Porting `doctor` and `selftest` is mostly an exercise in what to leave.** One
+fortress per container removes `.active`, `newfort`, `fort --switch`,
+retirement, and the binding property test that was tier 1's centrepiece; the
+narrative, chronicle, calendar and wiki checks belong to material this port
+excludes on purpose. Of what remained, the largest share was *already covered,
+and better* — the harness being read-only to the play user, the agent having
+scratch of its own, and the scratch path being added search-last are all
+asserted here, and the last of those behaviourally (write a scratch
+`status.lua`; require that `dfk status` still answers) where the source only
+grepped its own source for the flag it passes.
+
+**`doctor`'s niche is the instance, not the image.** Everything the suite
+asserts about the filesystem, it asserts about a freshly built image — and the
+container a player reaches is not that. A save is restored into it out of R2 by
+a process that is not the one that will play the game, and §10.6 is the standing
+proof that a restore can quietly take the shared directory away. So `doctor`
+checks by **doing**: it becomes `dwarf`, it becomes `agent`, and it writes a
+file. It refuses to run as anyone but root, because the probe that cannot switch
+user is the probe that records nothing and passes — the same shape as the source
+suite's `su … && leak=` with its stderr thrown away. Tier 2 runs it against the
+fortress `test_fortress.py` has just restored, which is exactly the state a
+player arrives at.
+
+**The tick check earned its place immediately.** "Can the fortress survive time
+passing" was the one genuinely uncovered invariant, and on its first run it
+failed — against a fortress that was fine. `dfk run` unpaused once and then only
+watched. DF re-pauses itself on any announcement, and a freshly loaded fortress
+always has one waiting ("You have arrived", the weather clearing, a job
+cancelled for want of a barrel), so the verb spent its whole window watching a
+paused game and reported `TIME DID NOT PASS`. Every first turn after a restore
+looked like that. It now re-unpauses whenever the clock has not moved since the
+last sample — which is what the source's own doctor had always done in its
+five-round loop, and what the port dropped by writing the wait as a wait.
+
+The same run found `dfk cancel` printing its usage and exiting **0**, so a
+caller checking the status read a usage error as a successful cancellation of
+nothing. Both bugs were in code that had been reviewed, ported deliberately, and
+never once asked whether it worked.

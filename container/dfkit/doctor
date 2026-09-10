@@ -1,0 +1,213 @@
+#!/bin/bash
+# doctor - can this container's rig still do what it claims?
+#
+# Not a play verb, and deliberately not reachable through `dfk`: it is a check
+# on the RIG, run by a person or by test_fortress.py, and the agent has no
+# business calling it.
+#
+# What it is for, and what it is NOT for. Every filesystem invariant here is
+# already asserted at build time by test_agent.py, so this would be a copy of
+# that suite -- except that this container's filesystem is not the image's. A
+# save is restored from R2 into it before anything runs, tarfile extracting
+# unprivileged cannot set ownership, and the `data` filter strips setgid. So
+# the harness directory both principals share can arrive owned by one of them,
+# with the shared group gone, on a fortress that worked perfectly before it was
+# put away. Nothing shows at restore time. It surfaces one turn later.
+#
+# That is this file's job: check the invariants ON THIS INSTANCE, now, after
+# whatever the restore did -- and check them by DOING them, not by reading a
+# mode bit off a directory. Everything else here is the same shape: a fortress
+# that answers every query and cannot survive a tick, a building holding a
+# pointer to a freed job, a blueprint the play user cannot overwrite so `dfk
+# apply` silently reuses a stale one and reports success. Instruments that lie.
+#
+#   doctor          check everything
+#   doctor --quick  skip the parts that cost game time
+set -u
+DF=${DF_ROOT:-/opt/df}
+DFKIT=${DFKIT_ROOT:-/app/dfkit}
+HARNESS=${DFK_HARNESS:-$DF/harness}
+KEYFILE=${OPENROUTER_KEYFILE:-$DF/secrets/openrouter.key}
+SAVES="$DF/userdata/Bay 12 Games/Dwarf Fortress/save"
+BP=${DF_BLUEPRINTS:-$DF/dfhack-config/blueprints}
+QUICK=0
+[ "${1:-}" = "--quick" ] && QUICK=1
+
+# Root, or nothing. Every probe below runs as one of the two unprivileged
+# principals, and a probe that cannot switch user records NOTHING -- it does not
+# fail, it silently examines nothing and passes. That exact shape (`su ... &&
+# leak=...` with stderr thrown away) is why this refuses rather than degrades.
+if [ "$(id -u)" != 0 ]; then
+    echo "doctor must run as root: its checks work by becoming dwarf and agent." >&2
+    exit 2
+fi
+
+fail=0
+ok()   { printf '  OK    %s\n' "$1"; }
+bad()  { printf '  FAIL  %s\n' "$1"; fail=$((fail+1)); }
+warn() { printf '  WARN  %s\n' "$1"; }
+as()   { runuser -u "$1" -- "${@:2}"; }        # no shell, no PATH surprises
+
+echo "== the game =="
+if pgrep -x dwarfort >/dev/null; then ok "Dwarf Fortress is running"
+else bad "Dwarf Fortress is not running"; fi
+
+loaded=0
+if out=$(timeout 30 "$DFKIT/dfk" status 2>&1); then
+    ok "dfk status answers"
+    printf '%s' "$out" | grep -q '^DATE:' && loaded=1
+    [ "$loaded" = 1 ] && ok "a fortress is loaded" || warn "no fortress is loaded (title screen)"
+else
+    bad "dfk status failed: $(printf '%s' "$out" | head -1)"
+fi
+
+echo "== the directory both principals write =="
+# THE restore-shaped failure, checked by writing rather than by stat. A mode
+# that looks right and a write that fails are the same picture from outside.
+for who in dwarf agent; do
+    probe="$HARNESS/.doctor-$who-$$"
+    if as "$who" touch "$probe" 2>/dev/null; then
+        ok "$who can write the harness directory"
+        rm -f "$probe"
+    else
+        bad "$who CANNOT write $HARNESS -- a restore took the shared group off it"
+        echo "        the agent will read the fortress anchor and fail to update it"
+    fi
+    probe="$HARNESS/state/.doctor-$who-$$"
+    if as "$who" touch "$probe" 2>/dev/null; then ok "$who can write harness/state"; rm -f "$probe"
+    else bad "$who cannot write $HARNESS/state"; fi
+done
+# setgid is what keeps a file one principal creates readable by the other. The
+# write probes above pass without it -- right up until the two users create
+# files in the same directory and cannot touch each other's.
+if [ -g "$HARNESS" ]; then ok "the harness directory is still setgid"
+else bad "$HARNESS lost its setgid bit; new files will not be group-shared"; fi
+# And the umask that makes setgid mean anything: a group-owned file written 0644
+# is a file the group cannot write. Check a file each of them actually made.
+shared=$(find "$HARNESS" -maxdepth 2 -type f -user dwarf -perm -g+w -print -quit 2>/dev/null)
+if [ -n "$(find "$HARNESS" -maxdepth 2 -type f -user dwarf -print -quit 2>/dev/null)" ]; then
+    [ -n "$shared" ] && ok "files DF wrote there are group-writable (umask 002 held)" \
+                     || bad "DF's files under $HARNESS are not group-writable; the agent cannot update them"
+else
+    warn "DF has not written anything under $HARNESS yet"
+fi
+
+echo "== the model key =="
+if [ -e "$KEYFILE" ]; then
+    ok "a key is in place at $KEYFILE"
+    # The agent is the process that presents it, so it must read it; anyone
+    # outside the shared group must not.
+    as agent test -r "$KEYFILE" && ok "the agent can read it" \
+        || bad "the agent cannot read the key -- every turn will refuse"
+    # The last digit is the OTHER bits, and r is 4: anything from 4 up is a
+    # credential readable by every process in the container.
+    mode=$(stat -c %a "$KEYFILE")
+    case "${mode#${mode%?}}" in
+        [0-3]) ok "no one outside the harness group can read it (mode $mode)" ;;
+        *)     bad "the key is readable outside the harness group (mode $mode)" ;;
+    esac
+else
+    warn "no key is in place; turns will refuse (the game itself is unaffected)"
+fi
+as agent test -x /usr/local/bin/pi && ok "the agent has pi ($(pi --version 2>/dev/null))" \
+    || bad "pi is not executable by the agent; no turn can run"
+
+echo "== saves DF has to be able to use =="
+# DF runs as dwarf. A save directory it does not own is one it wedges on at
+# startup rather than loading -- and a restore is exactly the thing that can
+# leave one behind, because it does not run as dwarf.
+if [ -d "$SAVES" ]; then
+    wrong=$(find "$SAVES" -maxdepth 1 -mindepth 1 ! -user dwarf -printf '%f ' 2>/dev/null)
+    [ -z "$wrong" ] && ok "every save directory is owned by dwarf" \
+        || bad "save dirs DF cannot use (not owned by dwarf): $wrong"
+else
+    warn "no save directory yet"
+fi
+# A blueprint the play user cannot overwrite is one `dfk apply` reuses STALE
+# while reporting that it wrote a new one.
+if as dwarf test -w "$BP"; then ok "dwarf can write blueprints/"
+else bad "dwarf cannot write $BP -- dfk dig/build would apply a STALE blueprint"; fi
+stale=$(find "$BP" -name 'dfkit_*.csv' ! -user dwarf -printf '%f ' 2>/dev/null)
+[ -z "$stale" ] && ok "no blueprint is owned by someone dwarf cannot overwrite" \
+    || bad "blueprints that would be reused stale: $stale"
+
+if [ "$loaded" != 1 ]; then
+    echo
+    echo "no fortress is loaded, so the fortress checks were not run"
+    [ "$fail" -eq 0 ] && echo "healthy: no lying-instrument conditions found" \
+        || echo "$fail problem(s) found"
+    exit "$fail"
+fi
+
+echo "== job corruption that would crash the game =="
+# A building holding a pointer to a job that is no longer a job. DF dereferences
+# it while DRAWING that building's tab, in the render thread, so the crash names
+# the renderer and never the cause. Report only; repairing is `dfk cancel`'s job.
+aud=$(timeout 30 "$DFKIT/dfk" audit 2>&1)
+ndang=$(printf '%s' "$aud" | sed -n 's/^DANGLING: \([0-9]*\)$/\1/p')
+if [ -z "$ndang" ]; then
+    bad "dfk audit produced no DANGLING line: $(printf '%s' "$aud" | head -1)"
+elif [ "$ndang" -gt 0 ]; then
+    bad "$ndang building job slot(s) point at freed memory -- DF WILL CRASH when it draws them"
+    printf '%s\n' "$aud" | sed -n '/^DANGLING:/,/^DETACHED:/p' | sed '1d;$d' | sed 's/^/        /'
+    echo "        repair each one with: dfk cancel <building> <slot>"
+else
+    ok "no building points at a freed job"
+fi
+ndet=$(printf '%s' "$aud" | sed -n 's/^DETACHED: \([0-9]*\)$/\1/p')
+[ "${ndet:-0}" -gt 0 ] && warn "$ndet job(s) are on the world list but held by no building" \
+                       || ok "no detached jobs"
+
+echo "== queued work that will never happen =="
+pend=$(timeout 30 "$DFKIT/dfk" pending 2>/dev/null)
+printf '%s' "$pend" | grep -q 'WAITING' \
+    && { warn "buildings are queued but blocked on materials:"
+         printf '%s\n' "$pend" | sed -n '2,4p' | sed 's/^/        /'; } \
+    || ok "nothing is blocked waiting on materials"
+
+if [ "$QUICK" = 1 ]; then
+    echo
+    echo "(--quick: the tick check was skipped)"
+else
+echo "== can the fortress survive time passing? =="
+# The question this whole file exists for, asked properly. A fortress can load,
+# answer every check above, and be unable to survive a single tick -- and that
+# state reads as perfect health to all of them. "Is it alive?" and "does it
+# work?" are different questions and only this one asks the second.
+dfr() { timeout 25 "$DFKIT/dfk" raw "$@" 2>/dev/null | tr -d '\r'; }
+was_paused=$(dfr lua "print(df.global.pause_state)" | tr -d '[:space:]')
+t0=$(dfr dfkit/tick | tr -dc '0-9')
+# Unpause repeatedly, not once: DF re-pauses itself on announcements, and a fort
+# with blocked jobs makes one the instant it starts -- so a single unpause can
+# yield ONE tick and look like success. And watch the WHOLE window rather than
+# breaking out as soon as enough ticks have gone by: an earlier version reported
+# "time passes and the game survives it" and the game died two seconds later in
+# the same run, the check having already looked away. Survival is a duration.
+moved=0; crashed=0
+for _ in 1 2 3 4 5; do
+    dfr dfkit/unpause >/dev/null
+    sleep 1
+    if ! pgrep -x dwarfort >/dev/null; then crashed=1; break; fi
+    t1=$(dfr dfkit/tick | tr -dc '0-9')
+    moved=$(( ${t1:-0} - ${t0:-0} ))
+done
+if [ "$crashed" = 0 ]; then
+    [ "$was_paused" = "true" ] && dfr dfkit/pause >/dev/null
+    sleep 2
+    pgrep -x dwarfort >/dev/null || crashed=1
+fi
+if [ "$crashed" = 1 ]; then
+    bad "THE FORTRESS CRASHES WHEN TIME PASSES -- it died within seconds of unpausing"
+    echo "        It loads, answers everything above, and cannot be played."
+elif [ "$moved" -ge 100 ]; then
+    ok "time passes and the game survives it ($moved ticks)"
+else
+    bad "the clock will not move ($moved tick(s) in 5s) -- the fortress cannot be played"
+    echo "        \`dfk run\` will report TIME DID NOT PASS. Check \`dfk stuck\`."
+fi
+fi
+
+echo
+[ "$fail" -eq 0 ] && echo "healthy: no lying-instrument conditions found" \
+    || echo "$fail problem(s) found -- fix before trusting anything the harness reports"
+exit "$fail"

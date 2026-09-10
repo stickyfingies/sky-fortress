@@ -76,7 +76,7 @@ if args[1] == '--job' then
 else
     local bid = tonumber(args[1])
     if not bid then
-        print('usage: dfkit/jobcancel <building_id> [index]   |   --job <job_id>')
+        print('DFKIT-ERROR: usage: dfk cancel <building id> [slot]   |   dfk cancel --job <job id>')
         return
     end
     bld = df.building.find(bid)
