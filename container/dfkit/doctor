@@ -83,13 +83,16 @@ done
 if [ -g "$HARNESS" ]; then ok "the harness directory is still setgid"
 else bad "$HARNESS lost its setgid bit; new files will not be group-shared"; fi
 # And the umask that makes setgid mean anything: a group-owned file written 0644
-# is a file the group cannot write. Check a file each of them actually made.
-shared=$(find "$HARNESS" -maxdepth 2 -type f -user dwarf -perm -g+w -print -quit 2>/dev/null)
-if [ -n "$(find "$HARNESS" -maxdepth 2 -type f -user dwarf -print -quit 2>/dev/null)" ]; then
-    [ -n "$shared" ] && ok "files DF wrote there are group-writable (umask 002 held)" \
-                     || bad "DF's files under $HARNESS are not group-writable; the agent cannot update them"
-else
+# is a file the group cannot write. Ask for a VIOLATION rather than for an
+# example -- "is ANY file group-writable" is answered yes by one good file among
+# ten bad ones, and would report a umask that has not held since the restore.
+locked=$(find "$HARNESS" -maxdepth 2 -type f -user dwarf ! -perm -g+w -print -quit 2>/dev/null)
+if [ -z "$(find "$HARNESS" -maxdepth 2 -type f -user dwarf -print -quit 2>/dev/null)" ]; then
     warn "DF has not written anything under $HARNESS yet"
+elif [ -n "$locked" ]; then
+    bad "$locked is not group-writable; the agent cannot update what DF writes"
+else
+    ok "files DF wrote there are group-writable (umask 002 held)"
 fi
 
 echo "== the model key =="

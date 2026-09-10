@@ -111,9 +111,10 @@ cmd_run() {   # advance N game days
         # always has one waiting: "You have arrived", the weather clearing, a
         # job cancelled for want of a barrel. Unpausing once and then only
         # WATCHING burns the whole window and reports TIME DID NOT PASS about a
-        # fortress that runs perfectly well; that is what the first turn after
-        # every restore looked like. If the clock has not moved since the last
-        # sample, the game is paused again -- so unpause it again.
+        # fortress that runs perfectly well; that is what the first turn of a
+        # real play session looked like in the source harness's own logs. If
+        # the clock has not moved since the last sample, the game is paused
+        # again -- so unpause it again.
         [ "$now" = "$prev" ] && run_lua dfkit/unpause >/dev/null 2>&1
         prev=$now
     done

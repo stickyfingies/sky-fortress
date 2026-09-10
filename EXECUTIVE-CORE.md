@@ -1017,12 +1017,32 @@ failed — against a fortress that was fine. `dfk run` unpaused once and then on
 watched. DF re-pauses itself on any announcement, and a freshly loaded fortress
 always has one waiting ("You have arrived", the weather clearing, a job
 cancelled for want of a barrel), so the verb spent its whole window watching a
-paused game and reported `TIME DID NOT PASS`. Every first turn after a restore
-looked like that. It now re-unpauses whenever the clock has not moved since the
-last sample — which is what the source's own doctor had always done in its
-five-round loop, and what the port dropped by writing the wait as a wait.
+paused game and reported `TIME DID NOT PASS`. The source harness's own turn logs
+show the same failure in front of a player: the very first tool call of the
+session on 9 Sep, `16800 -> 16800`, on a fortress that was in perfect health. It
+now re-unpauses whenever the clock has not moved since the last sample — which is
+what the source's own doctor had always done in its five-round loop, and what the
+port dropped by writing the wait as a wait.
+
+Grepping those logs to check that claim turned up a **second** `TIME DID NOT
+PASS`, with the opposite cause: `the fortress moved -364785 tick(s) [400705 ->
+35920]`. `cur_year_tick` counts *within* the year and resets on 1st Granite, so a
+run that crosses New Year's watches the clock go backwards — its wait loop can
+never reach a target past the boundary, so it burns the full window and then
+reports failure about a fortress that has just lived through a year. `tick.lua`
+now returns `cur_year * 403200 + cur_year_tick`, a number only ever compared with
+itself. Both harnesses had it; both are fixed.
 
 The same run found `dfk cancel` printing its usage and exiting **0**, so a
 caller checking the status read a usage error as a successful cancellation of
-nothing. Both bugs were in code that had been reviewed, ported deliberately, and
-never once asked whether it worked.
+nothing. All three bugs were in code that had been reviewed, ported deliberately,
+and never once asked whether it worked.
+
+**One thing this hands to step 10.** The re-unpause makes `dfk run` *insist*:
+for up to `days * 60 + 200` rounds it will keep setting the game running every
+time the clock stalls. That is correct against DF's own announcements and wrong
+against a person — on the shared save, a player who pauses through the screen
+mid-turn is now in a fight with the agent, and the agent wins. The old code lost
+that fight silently, so this is not a regression; it is the pause question made
+concrete. Step 10's protocol has to say who holds `pause_state` and how `run`
+tells DF's re-pause apart from the player's, because `run` now contests it.

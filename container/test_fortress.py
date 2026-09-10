@@ -10,9 +10,15 @@ What it proves, in order:
 
   1. A save on disk can be loaded unattended -- loadstep clicks the title screen.
   2. The verbs answer from the live fort, and `dfk where` persists an anchor.
-  3. quicksave works WITH A FORTRESS LOADED. The README records this path as
+  3. Time passes and the fortress survives it -- `dfk run` moves the clock, and
+     says so with the range the clock actually shows.
+  4. `dfk run` REPORTS FAILURE when time does not pass, proved by stubbing the
+     unpause out from under it. A verb that cannot fail is not a check.
+  5. Refusals refuse: `dfk cancel` on a bad id, and with no argument at all,
+     exit non-zero rather than printing usage and reporting success.
+  6. quicksave works WITH A FORTRESS LOADED. The README records this path as
      covered only up to "no fortress loaded"; this is the play-test it asks for.
-  4. A backup carries the harness directory, and a restore brings the anchor
+  7. A backup carries the harness directory, and a restore brings the anchor
      back with the same value. Without that, every container restart silently
      forgets where the fortress entrance is (EXECUTIVE-CORE.md 2.2).
 

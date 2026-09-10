@@ -32,10 +32,11 @@ step() {   # step <what it proves> <command...>
     ran=$((ran+1)); tier_ran=$((tier_ran+1))
     if "$@"; then
         printf '   \033[32mok\033[0m  %s\n' "$name"
-    else
-        printf '   \033[31mFAILED\033[0m  %s\n' "$name"
-        failed=$((failed+1))
+        return 0
     fi
+    printf '   \033[31mFAILED\033[0m  %s\n' "$name"
+    failed=$((failed+1))
+    return 1
 }
 missing() {  # a prerequisite a REQUESTED tier cannot do without
     printf '\n   \033[31mCANNOT RUN\033[0m  %s\n' "$1"
@@ -54,11 +55,15 @@ in_image() { docker run --rm "$@"; }
 # Every tier that touches Docker builds first, and only the first one does.
 # Otherwise `check.sh 2` on its own tests whatever image happened to be lying
 # around -- which is a suite passing against code that is not the code.
+# A FAILED build must stop the tier, not merely be counted: everything after it
+# would run against whatever image was lying around from last time, and those
+# results are noise wearing the colours of a verdict.
 built=0
 ensure_image() {
     [ "$built" = 1 ] && return 0
-    built=1
-    step "the image builds" docker build -q -t "$IMAGE" .
+    [ "$built" = 2 ] && return 1
+    if step "the image builds" docker build -q -t "$IMAGE" .; then built=1; return 0; fi
+    built=2; return 1
 }
 
 tier0() {
@@ -68,7 +73,7 @@ tier0() {
 
 tier1() {
     bold "Tier 1 - the image boots and the logic holds (no game)"
-    ensure_image
+    ensure_image || return 1
     # THE deploy check. `/run` is a fresh tmpfs in the deployed runtime, so a
     # directory the Dockerfile made there at build time is absent at run time -
     # which took the service down with every local test green.
@@ -87,7 +92,7 @@ tier1() {
 
 tier2() {
     bold "Tier 2 - against a real DF (needs a fixture save)"
-    ensure_image
+    ensure_image || return 1
     # The server, DF and DFHack together, with a stub R2 and a stub agent. No
     # fortress: this is the one that matters after a version bump.
     step "the server against a real DF, over real HTTP" \
@@ -128,7 +133,7 @@ sys.exit(0 if socket.socket().connect_ex((\"127.0.0.1\",8090))==0 else 1)" && br
 
 tier3() {
     bold "Tier 3 - a browser, or money (opt-in)"
-    ensure_image
+    ensure_image || return 1
     local box=sf-check-ui
     disposable "$box"
     if ! docker run -d --name "$box" -p 8099:8080 -e SAVE_URL=http://127.0.0.1:8090 \
