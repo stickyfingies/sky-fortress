@@ -8,7 +8,11 @@
 -- while time is passing, so the narration is grounded in observed work rather
 -- than reconstructed afterwards.
 local u = reqscript('dfkit/util')
-if not dfhack.isMapLoaded() or not dfhack.world.isFortressMode() then return end
+-- require_fort(), not a bare isMapLoaded() check. This was the one ungated
+-- writer under fortpath(): it asked whether A fortress was loaded and never
+-- whether it was THIS one, so with a second fortress open it appended one
+-- fortress's work to another's feed without a word (EXECUTIVE-CORE.md 11.2).
+if not u.require_fort() then return end
 
 local SNAP = u.fortpath('state/jobsnap.txt')
 local FEED = u.fortpath('state/jobfeed.txt')

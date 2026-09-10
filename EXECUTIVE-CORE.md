@@ -1562,6 +1562,46 @@ So nothing silently writes A's *state* into B. Five things are still wrong:
    four above, this one changes the *world* rather than the harness's files, and
    it is live today.
 
+**Done (step 3.)** -- 4. and 5. are closed, and closed by *reversing the
+default*. One `case` in `dfk`, above the dispatch, gates every verb; the
+exceptions are a written list with a reason each (`help`, because it must answer
+when nothing works; `screen`, because it talks to the server and `dfk screen
+drop` has to work when everything else is refusing; `gui`, because the *reads*
+are how the agent discovers there is no fortress; `raw`, because gating the
+escape hatch would be theatre -- see §11.5's floor). `jobwatch` calls
+`require_fort()` for itself. That the list is a list, rather than a per-verb
+accident, is the point: a verb added next month is gated before anyone thinks
+about it.
+
+Two predicates, not one, because a press is not a write:
+
+- `require_site` -- refuses the wrong fortress **and** the absence of one. Every
+  fortress verb.
+- `require_site_or_none` -- refuses only the wrong fortress. The interface
+  presses (`gui hover|pick|dismiss|building|flow|click`). With no fortress
+  loaded there is no `fortpath()` in the path and no map to change, so the
+  hazard is absent by construction; refusing there would protect nothing (the
+  same controls are reachable through `raw`) while making the title screen
+  undrivable -- and driving the title screen is how the screen lock is tested at
+  all. This split is not a convenience: the strict predicate was tried first and
+  broke four checks that were measuring something true.
+
+What makes this a measurement rather than a claim: the tier-2 sweep reads the
+verb list **out of `dfk` itself** and runs every non-exempt verb against a
+running DF with no fortress, with the arguments that made three of them
+dangerous (`dfk apply library/dreamfort.csv 10,10,10` and its kin). The
+allowlist is hardcoded in the test, in the opposite direction, so widening
+`dfk`'s list without saying so fails the check. Deleting the gate makes the
+sweep fail as it should -- `blueprints`, `build` and `top` return **rc=0** at
+the title screen, `top` having closed six screens; `apply` and `undo` refuse
+only in quickfort's own words, from inside the tool, which is the wrong place
+for the answer to come from. Dropping `gui` from the allowlist blinds the agent
+in the same run.
+
+Cost, measured in a container with a fortress loaded: `dfk status` 0.048-0.108s
+without the gate, 0.116-0.210s with it -- one extra `dfhack-run` round trip,
+about 60ms, which is nothing at the pace a turn runs.
+
 ### 11.3 Quit to title: DF has the path, and "not possible" was about us
 
 `LIFECYCLE.md` records C4 — quit to title — as **not possible**, and that has
@@ -1725,9 +1765,14 @@ control surface is that it drops to DFHack whenever a verb does not fit — so t
 agent can run `dfkit/loadstep` directly, and, holding the screen lock, can walk
 DF's own options menu with `dfk top` and `dfk gui pick`, which is precisely the
 route `test_switch.py` takes. §11.4's "the agent never switches" is therefore a
-rule the agent *keeps*, not a wall it *meets*, and no gate short of taking `raw`
-away would change that. Taking `raw` away is not on the table; it is the reason
-this harness can do anything a verb has not been written for.
+rule the agent *keeps*, not a wall it *meets*. Taking `raw` away would not change
+that either: `run_lua` is `cd $DF && ./dfhack-run`, `/opt/df/dfhack-run` is
+world-executable, and `dfk` already runs *as the agent* — so the agent executes
+that binary directly whether or not a verb offers it, and DFHack's RPC port is
+plain localhost TCP underneath. The floor is the RPC port, not `raw`. Which is
+the stronger form of the same conclusion: a gate here is a consistency
+guarantee, and calling it a security boundary would be describing a fence with
+no fence.
 
 So the pin's job is smaller and more useful than "stop the switch". It gives the
 turn **one** `TURNS`/`SESSIONS`/`state` path for its whole life, and it gives the
@@ -1736,11 +1781,23 @@ verb, naming both fortresses, instead of silently splitting its record across
 two directories. That is a consistency guarantee, not a security boundary, and
 it should not be described as one.
 
-One case remains unmeasured, and should stay marked as such until it is: every
-switch measured so far returns to the *same* fortress, because leaving forks the
-save folder within one timeline and `sitecheck` still says `SITE-OK` across it
-(§11.3). Nothing has yet loaded a genuinely different `(id1,id2,site)` in a
-running container and watched the binding refuse.
+The mismatch branch itself is now measured, and it had never been run before:
+every test either loads the bound fortress or loads none, so `check_site()`'s
+comparison always came out equal, and a branch that always passes is a branch
+nobody has checked. `test_switch.py` forges `harness/site` with a foreign
+`(id1,id2,site)` against the loaded fortress and watches both predicates refuse,
+naming both fortresses:
+
+    PASS  a bound fortress that is not the loaded one is refused
+    PASS  a gui press refuses the WRONG fortress even though it allows none
+    PASS  putting the binding back restores SITE-OK
+
+Be precise about what that is worth: it measures the **comparison**, not a
+genuinely different fortress. Every switch measured so far returns to the *same*
+fortress, because leaving forks the save folder within one timeline and
+`sitecheck` still says `SITE-OK` across it (§11.3). Nothing has yet loaded a
+second save into a bound container and watched the binding refuse; that needs a
+second fixture, and stays marked unmeasured until it has one.
 
 So the active fortress is sampled **once**, at `turn_started()`, and pinned for
 the turn's lifetime; the resolvers honour the pin; and `check_site()` compares
@@ -1768,7 +1825,12 @@ consequences worth writing down before anyone starts:
   apart deliberately — a name, "no fortress loaded", and "could not ask" are
   different facts, and the tier-1 check that matters is the one proving a failed
   probe *clears* the name rather than letting the last fortress's name fly over a
-  game that is no longer it.
+  game that is no longer it. One coupling was accepted knowingly: `probe()` now
+  `reqscript`s `util.lua`, so the save loop, `park()` and `wait_ready()` depend
+  on the verb library where before they depended on nothing but `df.global`. It
+  is left **fatal** rather than falling back to a nameless probe — the marker
+  never prints and `probe()` raises — because a save loop that quietly stops
+  knowing which fortress it is saving is the failure this section is about.
 - The bash side still wants `DFK_HARNESS`/`PLAY_FORT` for tests, and those cross
   `sudo -u agent` in `play`. That means the sudoers `env_keep` in the Dockerfile,
   not `--preserve-env` — for the reason already recorded in `play`: preserving on

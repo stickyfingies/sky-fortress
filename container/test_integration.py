@@ -132,6 +132,61 @@ async def main():
         check('dfhack reachable in the running game', 'paused' in probe and 'stage' in probe, json.dumps(probe))
         check('probe reports no fortress at the main menu', probe['map'] is False and probe['fort'] is False)
 
+        # 3a. THE GATE. DF is running with no fortress, which is the state in
+        #     which every world-changing verb must refuse -- and, as of the
+        #     dispatcher gate, refuse by DEFAULT rather than because someone
+        #     remembered. The verb list is read out of `dfk` itself for the same
+        #     reason check-verbs.mjs exists: a list typed here would drift.
+        #     The ALLOWED set is hardcoded, on purpose and in the other
+        #     direction -- widening `dfk`'s allowlist without saying so here
+        #     fails this check, which is exactly when someone should be asked.
+        ALLOWED = {'help', '--help', '-h', 'screen', 'gui', 'raw'}
+        # The arguments that made three of these dangerous. `dfk build` and
+        # `dfk apply` skipped their gated position lookup when handed explicit
+        # coordinates and went straight to quickfort; bare, they would refuse
+        # for want of an argument and prove nothing.
+        ARGS = {'apply': ('library/dreamfort.csv', '10,10,10'),
+                'undo': ('library/dreamfort.csv', '10,10,10'),
+                'build': ('depot', '10,10,10')}
+        dispatch = Path('/app/dfkit/dfk').read_text()
+        dispatch = dispatch[dispatch.index('DFK_LINE='):]
+        verbs = sorted({one for label in re.findall(r'^ {4}([a-z|_-]+)\)', dispatch, re.M)
+                        for one in label.split('|')} - ALLOWED)
+        check('the sweep found the verbs to sweep', len(verbs) > 10, f'{len(verbs)}: {verbs}')
+        leaked = []
+        for verb in verbs:
+            code, out = await dfk_done(await dfk(verb, *ARGS.get(verb, ()), server=BASE))
+            if code == 0 or 'no fortress is loaded' not in out:
+                leaked.append(f'{verb} -> rc={code}: {out.strip().splitlines()[-1:]}')
+        check('every world-changing verb refuses with no fortress loaded',
+              not leaked, '; '.join(leaked) or f'{len(verbs)} verbs refused')
+
+        # The other half: the allowlist has to still WORK here, or the gate has
+        # simply broken the agent's only way to find out where it is.
+        code, out = await dfk_done(await dfk('help'))
+        check('help still answers with no fortress', code == 0 and 'dfk status' in out, out[:80])
+        code, out = await dfk_done(await dfk('gui', 'screen'))
+        check('the agent can still SEE the title screen', code == 0 and 'title' in out.lower(),
+              out.strip().splitlines()[:1])
+        code, out = await dfk_done(await dfk('screen', 'status', server=BASE))
+        check('the screen lock still answers with no fortress',
+              code == 0 and 'SCREEN:' in out, out.strip()[:60])
+        # ...and the writers inside the allowlisted verb are gated too, but on
+        # the WEAKER predicate -- which at the title screen means they are
+        # ALLOWED. A press with no fortress loaded has no fortress to press
+        # into: no fortpath() in its path and no map to change, so the hazard
+        # the gate exists for is absent by construction, and refusing here
+        # would only make the title screen undrivable. It still has to take the
+        # screen lock, which the four checks in the x11vnc section below
+        # measure mid-press. The refusal this predicate DOES give -- a fortress
+        # loaded that is not the bound one -- is measured in test_switch.py
+        # against a forged harness/site, there being no second fortress here.
+        # This check is worth keeping in the tightening direction: re-gate the
+        # presses on require_site and it fails, which is when to ask a human.
+        code, out = await dfk_done(await dfk('gui', 'pick', '1', '1', server=BASE))
+        check('a gui press is not refused for want of a fortress',
+              code == 0 and 'no fortress is loaded' not in out, f'rc={code}: {out.strip()[:120]}')
+
         # 3b. Where DF ACTUALLY saves. Asserting this against a running DF is
         #     the only check that catches a wrong save path -- the unit tests
         #     cannot, because they build their fixtures from the same constant.

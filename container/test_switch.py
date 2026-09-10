@@ -274,6 +274,14 @@ async def main():
     idle = dfhack.strip(await dfhack.run('dfkit/where'))
     check('a gated verb refuses in the window between two fortresses',
           'no fortress is loaded' in idle, idle.strip().splitlines()[-1:] or ['(silence)'])
+    # jobwatch is the one writer under fortpath() that no verb reaches directly
+    # -- `dfk run` gates twice above it -- so its own gate has no way to fail
+    # through the dispatcher. Drive the script itself to make the claim a
+    # measurement instead of an assurance.
+    watched = dfhack.strip(await dfhack.run('dfkit/jobwatch'))
+    check('jobwatch refuses on its own with no fortress loaded',
+          'no fortress is loaded' in watched,
+          watched.strip().splitlines()[-1:] or ['(silence)'])
 
     # 6 & 7. back in, and still the same fortress to the harness.
     folders = sorted(p.name for p in save_root.iterdir() if p.is_dir() and p.name != 'current')
@@ -285,6 +293,42 @@ async def main():
     check('the fortress that came back is the one that left', after == before,
           f'{before} -> {after}')
     check('the binding still matches the loaded game',
+          'SITE-OK' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+
+    # 7a. THE MISMATCH BRANCH, which had never been run.
+    #
+    # check_site() has refused the wrong fortress since the day it was written
+    # and nothing had ever seen it do it: every test either loads the bound
+    # fortress or loads none, so the comparison always came out equal and a
+    # branch that always passes is a branch nobody has checked
+    # (EXECUTIVE-CORE.md 11.5 flags this as unmeasured).
+    #
+    # Be precise about what this measures. Forging `harness/site` measures the
+    # COMPARISON -- that a bound identity which does not match the loaded one
+    # stops the verbs and names both fortresses. It does NOT measure a genuinely
+    # different fortress being loaded into a bound container; that still needs a
+    # second save, and remains unmeasured.
+    site = Path(os.environ.get('DFK_HARNESS') or f'{saves.ROOT}/harness') / 'site'
+    kept = site.read_text() if site.is_file() else None
+    check('the harness wrote down which fortress it is bound to', kept is not None,
+          (kept or '').replace('\n', ' ').strip())
+    site.write_text('id1=1\nid2=2\nsite=3\nname=Nowhere\nworld=Nowhere\n')
+    wrong = dfhack.strip(await dfhack.run('dfkit/sitecheck'))
+    check('a bound fortress that is not the loaded one is refused',
+          'SITE-OK' not in wrong and 'wrong fortress loaded' in wrong,
+          wrong.strip().splitlines()[-1:] or ['(silence)'])
+    check('the refusal names both fortresses, not just the fact of a mismatch',
+          'Nowhere' in wrong and (before or ('',))[-1] in wrong, wrong.strip()[-140:])
+    # And the interface gate, which is the weaker of the two: a press is allowed
+    # with no fortress loaded, but NOT into the wrong one. This is the half of
+    # require_site_or_none that the title-screen sweep cannot reach.
+    pressed = dfk('gui', 'pick', '1', '1')
+    check('a gui press refuses the WRONG fortress even though it allows none',
+          'wrong fortress loaded' in pressed and 'clicked at' not in pressed,
+          pressed.strip().splitlines()[-1:] or ['(silence)'])
+    if kept is not None:
+        site.write_text(kept)
+    check('putting the binding back restores SITE-OK',
           'SITE-OK' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
 
     # 8. DOES EVERY SWITCH FORK THE SAVE FOLDER?

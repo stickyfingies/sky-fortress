@@ -173,9 +173,7 @@ give_the_clock_back() {   # leave the speed as a player would want to find it
 cmd_run() {   # advance N game days
     local days="${1:-1}"
     case "$days" in ''|*[!0-9]*) echo "usage: dfk run <days>" >&2; return 2;; esac
-    # Gate FIRST. This verb both advances the loaded game and writes the job feed
-    # into the active fortress's state, so a late check still leaves one
-    # fortress's work recorded as another's.
+    # Redundant since the dispatcher gate, and kept for depth.
     require_site || return 1
     local start target now waited prev owner driving stalled
     start=$(run_lua dfkit/tick) || return 1
@@ -346,6 +344,26 @@ require_site() {
         *SITE-OK*)     return 0 ;;
         *SITE-NOFORT*) echo "ERROR: no fortress is loaded" >&2; return 1 ;;
         *)             printf '%s\n' "$out" >&2; return 1 ;;
+    esac
+}
+
+# The weaker predicate, for verbs that drive the INTERFACE rather than a
+# fortress: refuse the wrong fortress, but not the absence of one.
+#
+# The gate exists to stop a verb writing into a fortress that is not the bound
+# one -- its state directory or its world (EXECUTIVE-CORE.md 11.2). A press at
+# the title screen touches neither: there is no fortpath() in the path and no
+# map to change, so the hazard is absent by construction rather than by luck.
+# Refusing there would also protect nothing, since the same controls are
+# reachable through `raw` and through dfhack-run itself (11.5). What it WOULD
+# do is make the title screen undrivable, and driving it is how the screen lock
+# is tested at all.
+require_site_or_none() {
+    local out
+    out=$(run_lua dfkit/sitecheck 2>&1)
+    case "$out" in
+        *SITE-OK*|*SITE-NOFORT*) return 0 ;;
+        *) printf '%s\n' "$out" >&2; return 1 ;;
     esac
 }
 
@@ -640,6 +658,13 @@ cmd_gui() {
       # player's menu included -- without stopping their game to do it.
       buttons|screen|focus) run_lua dfkit/guipoke "$@" ;;
 
+      # Presses. `gui` is on the dispatcher's allowlist so that the reads above
+      # answer at the title screen; these do not get to ride in on that -- they
+      # are gated here, on the weaker of the two predicates, for the reason
+      # written above require_site_or_none. Gate BEFORE taking the lock: a
+      # refusal that has already paused the player's game is a refusal that did
+      # something.
+      hover|pick|dismiss|building|flow|click) require_site_or_none || return 1 ;;&
       hover)  shift; with_screen "aiming at the interface" gui_hover "$@" ;;
       pick)   shift; with_screen "driving the interface" gui_pick "$@" ;;
       dismiss) with_screen "clearing a popup" run_lua dfkit/guipoke dismiss ;;
@@ -831,6 +856,41 @@ cmd_apply() {  # cmd_apply run|undo <blueprint> [x,y,z] [extra args]
 # a screen verb that refused. `$@` inside the helper is the shell function it
 # was about to call, which names nothing the agent would recognise.
 DFK_LINE="dfk $*"
+
+# THE GATE. Every verb is gated unless it is named here, and that direction is
+# the whole point.
+#
+# Before this, sixteen of the Lua scripts called `require_fort()` and the rest
+# were protected by ARRANGEMENT: `dfk dig` was safe because it happened to ask
+# `dfkit/where` for the anchor first, and `dfk build` was safe for the same
+# reason -- right up until you passed explicit coordinates, at which point it
+# skipped the gated call and went straight to quickfort. `dfk apply <bp> x,y,z`
+# had no gate at all. None of that was visible from any one file, and a verb
+# added next month inherited whichever accident applied to it
+# (EXECUTIVE-CORE.md 11.2).
+#
+# So the default is now "refuse without a fortress", and every exception is
+# written down here with its reason:
+#
+#   help    needs no game and must answer when nothing works.
+#   screen  talks to the SERVER, not to DF. `dfk screen drop` in particular has
+#           to work when everything else is refusing, or a failed turn leaves
+#           the player locked out of their own keyboard.
+#   gui     the READS must work at the title screen, because that is how the
+#           agent finds out there is no fortress and reports it. cmd_gui gates
+#           its own writers -- on require_site_or_none, because a press with no
+#           fortress loaded has no fortress to press into.
+#   raw     open by design: it is the escape hatch this harness is built around.
+#           Gating it would also be theatre -- `dfk` runs as the agent and
+#           /opt/df/dfhack-run is world-executable, so the agent reaches DFHack's
+#           RPC port with or without a verb for it (EXECUTIVE-CORE.md 11.5).
+#
+# `blueprints` is deliberately NOT on the list. It is harmless, and one
+# exception granted for harmlessness is how the list stops meaning anything.
+case "${1:-help}" in
+    help|--help|-h|screen|gui|raw) ;;
+    *) require_site || exit 1 ;;
+esac
 
 case "${1:-help}" in
     status)   shift; run_lua dfkit/status ;;
