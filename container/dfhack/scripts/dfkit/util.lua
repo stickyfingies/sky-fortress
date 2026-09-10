@@ -6,23 +6,50 @@ local MONTHS = {'Granite','Slate','Felsite','Hematite','Malachite','Galena',
 local SEASONS = {'spring','spring','spring','summer','summer','summer',
                  'autumn','autumn','autumn','winter','winter','winter'}
 
--- Where this fortress keeps its own data.
+-- The root both principals share. One per container; not per fortress.
+function harness_root()
+    return os.getenv('DFK_HARNESS')
+        or ((os.getenv('DF_ROOT') or '/opt/df') .. '/harness')
+end
+
+-- The name a fortress's directory is filed under.
+--
+-- (id1,id2) names the world and survives worldgen; site_id names the fort
+-- within it. Plain and greppable on purpose: it has to be derivable from a
+-- `site` file by a shell script with no game loaded, which rules out hashing.
+function site_key(id)
+    return string.format('%d-%d-%d', id.id1, id.id2, id.site)
+end
+
+-- Where THIS fortress keeps its own data.
 --
 -- At /opt this resolved through /opt/forts/.active, the one record of which of
--- several fortresses was live. Sky Fortress hosts one game per container, so
--- there is nothing to resolve and this is a constant (EXECUTIVE-CORE.md 2.1).
+-- several fortresses was live. Sky Fortress was built on the premise of one
+-- game per container, so this collapsed to a constant -- and the premise was
+-- wrong (EXECUTIVE-CORE.md 11.1). A container holds at most one ACTIVE
+-- fortress and any number of dormant ones, so the path is per-fortress again:
 --
---   u.fortpath('state/anchor')  ->  /opt/df/harness/state/anchor
+--   u.fortpath('state/anchor')
+--     ->  /opt/df/harness/forts/656510743-1242756465-247/state/anchor
 --
 -- It must agree with dfk's own `fortpath`, which is the bash side of the same
--- decision. Both honour DFK_HARNESS so the two can be pointed at a scratch
--- directory together during tests, and neither invents a fallback: this
--- directory has to be inside saves.py's SAVE_DIRS or the fortress forgets its
--- own anchor across a container restart (EXECUTIVE-CORE.md 2.2).
+-- decision, and with `play`'s. All three honour DFK_HARNESS so they can be
+-- pointed at a scratch directory together during tests, and none of them
+-- invents a fallback: this directory has to be inside saves.py's SAVE_DIRS or
+-- the fortress forgets its own anchor across a container restart (2.2).
+--
+-- With no fortress loaded this ERRORS rather than returning the root. A flat
+-- fallback is how the old layout would come back: one ungated caller writing
+-- an anchor to a path no fortress owns, silently, for ever. Every caller here
+-- is behind require_fort() already, so reaching this is a bug and should read
+-- like one.
 function fortpath(rel)
-    local root = os.getenv('DFK_HARNESS')
-        or ((os.getenv('DF_ROOT') or '/opt/df') .. '/harness')
-    local path = root .. '/' .. (rel or '')
+    local id = site_identity()
+    if not id then
+        qerror('fortpath() with no fortress loaded: there is no fortress ' ..
+               'directory to resolve. This is a missing gate, not a missing file.')
+    end
+    local path = harness_root() .. '/forts/' .. site_key(id) .. '/' .. (rel or '')
     -- Create the parent. At /opt these directories were made by `dfk newfort`,
     -- which does not port, so nothing else would ever make them - and a missing
     -- directory here does not announce itself: io.open(path, 'w') simply returns

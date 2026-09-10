@@ -22,6 +22,29 @@ if [ $# -eq 0 ]; then
     echo 'usage: play "<what the player wants done>"' >&2
     exit 2
 fi
+# WHICH fortress this turn belongs to. The sessions, the scratch and the
+# carry-forward are all per-fortress now (EXECUTIVE-CORE.md 11.6), so this has
+# to be resolved before any of them is named.
+#
+# PLAY_FORT is the override, and it crosses `sudo -u agent` through the sudoers
+# `env_keep` in the Dockerfile -- never --preserve-env, which needs the SETENV
+# tag and would let the caller put ANY variable into the agent's environment.
+# It is the same capability class as DFK_HARNESS, which already lets the game
+# direct where the agent writes; it exists because the tier-1 tests run this
+# script with no game to ask.
+FORT=${PLAY_FORT:-}
+if [ -z "$FORT" ]; then
+    FORT=$(cd "$DF" && ./dfhack-run dfkit/sitecheck 2>/dev/null \
+           | sed -n 's/.*SITE-OK \([0-9-]*\).*/\1/p' | head -1)
+fi
+if [ -z "$FORT" ]; then
+    echo "ERROR: no fortress is loaded, so there is nothing to play." >&2
+    echo "  A turn needs a fortress; the container starts on DF's title screen" >&2
+    echo "  and only a person can choose one. The turn did NOT run." >&2
+    exit 1
+fi
+FORTDIR="$HARNESS/forts/$FORT"
+
 
 # THE AGENT IS NOT THE GAME.
 #
@@ -65,13 +88,13 @@ SESSION="${PLAY_SESSION:-$(date -u +%Y%m%dT%H%M%SZ)}"
 # orphans every prior session, and $HOME here is inside the container and dies
 # with it. Pinning it under $HARNESS puts it in saves.py's SAVE_DIRS, which is
 # the only reason "resume your session" survives the container sleeping.
-SESSIONS="$HARNESS/sessions"
+SESSIONS="$FORTDIR/sessions"
 
 # A SCRATCH DIRECTORY THAT IS NOT THE HARNESS. One per session, added to
 # DFHack's script search path for the length of the turn and taken off again
 # afterwards, so `dfhack-run <name>` finds what the agent writes here - which is
 # the only reason it reached for the harness script directory in the first place.
-SCRATCH="$HARNESS/scratch/$SESSION"
+SCRATCH="$FORTDIR/scratch/$SESSION"
 
 # Keep the last 20 of each and drop the rest. They are evidence while a bug is
 # fresh and litter a week later - and both now ride in every R2 snapshot, so
@@ -84,7 +107,7 @@ SCRATCH="$HARNESS/scratch/$SESSION"
 #
 # This runs BEFORE the key check on purpose, so that housekeeping happens on a
 # container that cannot play, and so that it can be tested without a model.
-ls -1dt "$HARNESS/scratch"/*/ 2>/dev/null | tail -n +21 \
+ls -1dt "$FORTDIR/scratch"/*/ 2>/dev/null | tail -n +21 \
     | while read -r d; do rm -rf "$d"; done
 ls -1t "$SESSIONS"/*.jsonl 2>/dev/null | tail -n +21 | xargs -r rm -f
 
@@ -145,7 +168,7 @@ OPENROUTER_API_KEY="$(cat "$KEYFILE")"
 #
 # The records are written by the caller, not here: this script does not know
 # whether it exited cleanly. A turn run by hand simply has none to carry.
-carry=$(TURNS="$HARNESS/turns" SESSION="$SESSION" python3 - <<'CARRY'
+carry=$(TURNS="$FORTDIR/turns" SESSION="$SESSION" python3 - <<'CARRY'
 import json, os, pathlib
 turns = pathlib.Path(os.environ['TURNS'])
 records = []

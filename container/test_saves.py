@@ -89,5 +89,109 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(target.read_bytes(), b'local')
 
 
+class MigrateHarness(unittest.TestCase):
+    """The flat harness directory becomes forts/<key>/, once, at restore.
+
+    The deployed fortress has state, turns, sessions and a `site` file sitting
+    directly under harness/. Getting this wrong is not a crash: it is a fortress
+    that comes back from R2 having forgotten where its own entrance is, which
+    surfaces a turn later as an agent digging from the wrong place.
+    """
+
+    SITE = 'id1=656510743\nid2=1242756465\nsite=247\nname=Tiristthibam\nworld=Osaorid\n'
+    KEY = '656510743-1242756465-247'
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        saves.ROOT = Path(self.directory.name)
+        self.root = saves.ROOT / saves.HARNESS
+        self.root.mkdir(parents=True)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def flat(self, site=True):
+        (self.root / 'state').mkdir()
+        (self.root / 'state' / 'anchor').write_text('12,34,56')
+        (self.root / 'turns').mkdir()
+        (self.root / 'turns' / 't1.json').write_text('{"session": "t1"}')
+        (self.root / 'sessions').mkdir()
+        if site:
+            (self.root / 'site').write_text(self.SITE)
+
+    def test_a_flat_harness_moves_under_its_own_key(self):
+        self.flat()
+        saves.migrate_harness()
+        fort = self.root / 'forts' / self.KEY
+        # Byte-identical, not merely present: the anchor is three numbers and a
+        # rewritten one is a fortress digging somewhere else.
+        self.assertEqual((fort / 'state' / 'anchor').read_text(), '12,34,56')
+        self.assertEqual((fort / 'turns' / 't1.json').read_text(), '{"session": "t1"}')
+        self.assertTrue((fort / 'sessions').is_dir())
+        self.assertEqual((fort / 'site').read_text(), self.SITE)
+        # And nothing left behind at the top, or the next run migrates a ghost.
+        for name in ('state', 'turns', 'sessions', 'site'):
+            self.assertFalse((self.root / name).exists(), name)
+
+    def test_migrating_twice_changes_nothing(self):
+        """Restore runs on every boot. The second one must be a no-op, not a
+        merge of a fortress with itself."""
+        self.flat()
+        saves.migrate_harness()
+        saves.migrate_harness()
+        fort = self.root / 'forts' / self.KEY
+        self.assertEqual((fort / 'state' / 'anchor').read_text(), '12,34,56')
+        self.assertEqual(sorted(p.name for p in (self.root / 'forts').iterdir()), [self.KEY])
+
+    def test_a_half_finished_move_is_completed_not_doubled(self):
+        """`site` moves LAST, so a flat `site` still present means unfinished.
+        Simulate a process that died between the two."""
+        self.flat()
+        fort = self.root / 'forts' / self.KEY
+        (fort / 'state').mkdir(parents=True)
+        (fort / 'state' / 'anchor').write_text('12,34,56')
+        (self.root / 'state' / 'anchor').write_text('12,34,56')
+        (self.root / 'state' / 'report_cursor').write_text('99')
+        saves.migrate_harness()
+        self.assertEqual((fort / 'state' / 'anchor').read_text(), '12,34,56')
+        # The file only the flat side had came across rather than being dropped.
+        self.assertEqual((fort / 'state' / 'report_cursor').read_text(), '99')
+        self.assertTrue((fort / 'site').is_file())
+        self.assertFalse((self.root / 'site').exists())
+        # THE GHOST. The item both sides had is what stops the flat directory
+        # emptying, and `site` moves regardless -- so a migration that leaves it
+        # reports itself finished and every boot afterwards finds a flat `state`
+        # with no `site` beside it and raises the unattributable alarm about a
+        # directory this function left there. The new place is the newer of the
+        # two: anything written since the last attempt was written THERE.
+        self.assertFalse((self.root / 'state').exists(),
+                         'the merged-from directory was left behind')
+        saves.migrate_harness()
+        self.assertEqual((fort / 'state' / 'anchor').read_text(), '12,34,56')
+        self.assertEqual((fort / 'state' / 'report_cursor').read_text(), '99')
+        self.assertEqual(sorted(path.name for path in (self.root / 'forts').iterdir()),
+                         [self.KEY])
+
+    def test_state_with_no_site_is_reported_and_left_alone(self):
+        """The one case that cannot be attributed. Inventing a key for it would
+        file one fortress's anchor under a name no fortress answers to."""
+        self.flat(site=False)
+        saves.migrate_harness()
+        self.assertEqual((self.root / 'state' / 'anchor').read_text(), '12,34,56')
+        self.assertFalse((self.root / 'forts').exists(),
+                         'a key was invented for an unattributable directory')
+
+    def test_a_site_file_that_names_nothing_is_not_guessed_at(self):
+        self.flat()
+        (self.root / 'site').write_text('name=Tiristthibam\n')
+        saves.migrate_harness()
+        self.assertFalse((self.root / 'forts').exists())
+        self.assertTrue((self.root / 'state' / 'anchor').is_file())
+
+    def test_nothing_to_migrate_is_not_an_error(self):
+        saves.migrate_harness()
+        self.assertFalse((self.root / 'forts').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

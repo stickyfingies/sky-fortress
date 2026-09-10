@@ -226,7 +226,9 @@ async def main():
     # Globbed, not composed: pi writes <its own UTC stamp>_<session id>.jsonl,
     # so the file is not named what the session is called. A path built from the
     # session id alone finds nothing and reads as a turn that left no record.
-    found = sorted(Path('/opt/df/harness/sessions').glob(f'*{session_id}.jsonl'))
+    # forts/*/sessions: which fortress is this container's business, not this
+    # check's, and there is exactly one in it.
+    found = sorted(Path('/opt/df/harness').glob(f'forts/*/sessions/*{session_id}.jsonl'))
     transcript = found[0] if found else None
     calls = 0
     if transcript:

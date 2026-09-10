@@ -175,8 +175,24 @@ async def main():
     where = dfk('where')
     anchor_line = next((l for l in where.splitlines() if l.startswith('ANCHOR:')), '')
     check('dfk where reports an anchor', bool(anchor_line), anchor_line)
-    anchor_file = saves.ROOT / saves.HARNESS / 'state' / 'anchor'
-    check('the anchor was persisted, not just printed', anchor_file.is_file(), str(anchor_file))
+    # Under the fortress's OWN directory, not the shared root. Composed from the
+    # identity the game reports rather than from a glob, so a verb writing into
+    # the wrong fortress's directory -- or back into the flat layout -- fails
+    # here instead of passing on whatever file happened to be there
+    # (EXECUTIVE-CORE.md 11.6).
+    identity = (await dfhack.probe())['identity']
+    key = f'{identity["id1"]}-{identity["id2"]}-{identity["site"]}' if identity else '?'
+    fortdir = saves.ROOT / saves.HARNESS / 'forts' / key
+    anchor_file = fortdir / 'state' / 'anchor'
+    check('the anchor was persisted under this fortress\'s own directory',
+          anchor_file.is_file(), str(anchor_file))
+    check('the harness recorded which fortress that directory belongs to',
+          (fortdir / 'site').is_file()
+          and f'site={identity["site"]}' in (fortdir / 'site').read_text(),
+          str(fortdir / 'site'))
+    check('nothing was written into the shared root the flat layout used',
+          not (saves.ROOT / saves.HARNESS / 'state').exists(),
+          str(saves.ROOT / saves.HARNESS / 'state'))
     anchor = anchor_file.read_text() if anchor_file.is_file() else ''
     check('dfk look reads the anchor back', 'ANCHOR:' in dfk('look'), dfk('look').splitlines()[:1])
 
@@ -198,7 +214,11 @@ async def main():
     # The turn's scratch directory, added SEARCH-LAST. Search-first would let a
     # scratch dfkit/status.lua answer `dfk status`, which is the harness lying
     # to the player through the search path.
-    scratch = saves.ROOT / saves.HARNESS / 'scratch' / 'probe'
+    # Under the fortress's own directory, where a turn's scratch actually goes.
+    # At the shared root it left an empty `harness/scratch` behind, and the next
+    # restore's migration then reported it as an unattributable flat directory
+    # -- a real alarm, raised by the test that was checking for it.
+    scratch = fortdir / 'scratch' / 'probe'
     scratch.mkdir(parents=True, exist_ok=True)
     (scratch / 'probeonly.lua').write_text('print("SCRATCH-RAN")\n')
     (scratch / 'status.lua').write_text('print("SHADOWED")\n')
@@ -284,7 +304,7 @@ async def main():
     # running this test as root would make the ownership checks below pass for
     # the wrong reason. It is removed again in the same breath, and the check
     # after proves the real script came back.
-    shadow = saves.ROOT / saves.HARNESS / 'scratch' / 'shadow' / 'dfkit'
+    shadow = fortdir / 'scratch' / 'shadow' / 'dfkit'
     shadow.mkdir(parents=True, exist_ok=True)
     (shadow / 'unpause.lua').write_text('print("STUBBED tick=" .. df.global.cur_year_tick)\n')
     front = shadow.parent

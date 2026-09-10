@@ -308,7 +308,14 @@ async def main():
     # stops the verbs and names both fortresses. It does NOT measure a genuinely
     # different fortress being loaded into a bound container; that still needs a
     # second save, and remains unmeasured.
-    site = Path(os.environ.get('DFK_HARNESS') or f'{saves.ROOT}/harness') / 'site'
+    # Under the fortress's own directory now. The meaning shifts with it: this
+    # is no longer "the harness is bound to a different fortress" but "the
+    # directory KEYED by this identity records a different one", which is
+    # corruption rather than a switch. It is still the only way to run
+    # check_site()'s mismatch branch without a second save.
+    key = '-'.join(before[:3]) if before else '?'
+    root = Path(os.environ.get('DFK_HARNESS') or f'{saves.ROOT}/harness')
+    site = root / 'forts' / key / 'site'
     kept = site.read_text() if site.is_file() else None
     check('the harness wrote down which fortress it is bound to', kept is not None,
           (kept or '').replace('\n', ' ').strip())

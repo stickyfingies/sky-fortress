@@ -394,41 +394,50 @@ async def main():
         async with session.post(BASE + '/api/start') as r:
             check('parked game restarts', r.status == 200, f'HTTP {r.status}: {(await r.text())[:200]}')
 
-        # 10. the turn endpoint, over real HTTP, with a stub in place of the
-        #     agent. PLAY_BIN=/bin/echo makes a "turn" that prints its
-        #     instruction and exits 0 -- enough to prove the whole path without
-        #     a model, a key, or a single token of anyone's credit.
+        # 10. the turn endpoint, at the title screen -- which is the only state
+        #     this file has, on purpose: tier 2's first check is the one that
+        #     must still run after a DF version bump with no fixture to hand.
+        #
+        #     A turn needs a fortress now. run_turn files its record under one
+        #     and hands `play` that key, so with none loaded the honest answer
+        #     is a refusal -- and the refusal has to say NO FORTRESS rather than
+        #     blaming DFHack, or whoever reads it goes looking for a broken
+        #     bridge. The end-to-end round trip (202 -> record -> log) lives in
+        #     test_turns.py now, where a stubbed identity can supply a key. It
+        #     never ran against a loaded fortress here either -- PLAY_BIN is
+        #     /bin/echo -- so what moved is the transport, and the transport is
+        #     driven there through aiohttp's own client against the same routes.
+        #
+        #     DF has just been restarted by check 9, so wait for DFHack before
+        #     asking: without this the refusal can come out of the could-not-ask
+        #     branch, which is a different sentence and a different bug.
+        await dfhack.wait_ready()
         async with session.post(BASE + '/api/turn', json={'instruction': '  '}) as r:
             check('POST /api/turn refuses an empty instruction', r.status == 400, f'HTTP {r.status}')
+        before = (await status(session))['turns']
         async with session.post(BASE + '/api/turn', json={'instruction': 'dig us a dining hall'}) as r:
-            body = await r.json() if r.status == 202 else await r.text()
-            check('POST /api/turn accepts the turn', r.status == 202, f'HTTP {r.status}: {str(body)[:200]}')
-            session_id = body['session'] if r.status == 202 else None
+            body = await r.text()
+            check('POST /api/turn REFUSES a turn with no fortress loaded',
+                  r.status == 409 and 'No fortress is loaded' in body,
+                  f'HTTP {r.status}: {body[:200]}')
         state = await status(session)
-        check('a turn in flight is not safeToStop', state['safeToStop'] is False, json.dumps(state))
-
-        record = {}
-        for _ in range(60):
-            async with session.get(BASE + '/api/turns') as r:
-                records = (await r.json())['turns']
-            record = next((t for t in records if t['session'] == session_id), {})
-            if record.get('exit') is not None:
-                break
-            await asyncio.sleep(0.5)
-        check('the turn finishes and is recorded', record.get('exit') == 0, json.dumps(record)[:300])
-        check('the record keeps what the turn printed',
-              'dig us a dining hall' in (record.get('report') or ''), json.dumps(record)[:300])
-        # No fortress is loaded, so the save cannot happen -- and must not take
-        # the turn down with it. The turn ran; the checkpoint did not.
-        check('a save that cannot happen does not fail the turn',
-              str(record.get('save', '')).startswith('failed'), str(record.get('save')))
-        async with session.get(BASE + f'/api/turns/{session_id}/log') as r:
-            log = await r.text()
-        check('the log carries the exit marker', '=== exit 0 ===' in log, log[-120:])
-        check('the fortress is released when the turn ends',
-              (await status(session))['turns'] == 0)
-        async with session.get(BASE + '/api/turns/../../etc/passwd/log') as r:
-            check('a turn log cannot be asked for by path', r.status in (400, 404), f'HTTP {r.status}')
+        check('the refused turn claimed nothing', state['turns'] == before,
+              f'{before} -> {state["turns"]}')
+        forts = sorted(entry.name for entry in Path('/opt/df/harness/forts').glob('*'))
+        check('and it created no fortress directory to file itself under',
+              not forts, str(forts))
+        async with session.get(BASE + '/api/turns') as r:
+            listed = await r.json()
+        check('the turn list says WHY it is empty rather than just being empty',
+              listed['turns'] == [] and 'No fortress is loaded' in listed.get('reason', ''),
+              json.dumps(listed)[:200])
+        # The path-traversal check that used to sit here is gone rather than
+        # moved-and-kept. It could not fail twice over: with no fortress every
+        # session id 404s before the name is looked at, and an HTTP client
+        # resolves `..` out of the path before it is sent, so what reached the
+        # router was `/etc/passwd/log` -- a 404 for want of a ROUTE, with the
+        # session regex it was written to test never reached. It is now put to
+        # the handler directly, with a fortress, in test_turns.py.
 
     print(f'\n{"FAILED: " + ", ".join(fails) if fails else "ALL CHECKS PASSED"}')
     return 1 if fails else 0

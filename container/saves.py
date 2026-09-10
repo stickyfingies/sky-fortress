@@ -4,6 +4,7 @@ import grp
 import json
 import os
 from pathlib import Path
+import shutil
 import tarfile
 import tempfile
 import uuid
@@ -124,9 +125,86 @@ async def restore():
                     if not (member.isfile() or member.isdir()):
                         raise ValueError('Save archive contains a link or special file')
                 tar.extractall(ROOT, members=members, filter='data')
+    migrate_harness()
     regroup_harness()
     manifest.setdefault('origin', 'clean-exit')  # snapshots predating origin
     return manifest
+
+
+# What a flat harness directory holds. `site` is not in the list because it is
+# moved LAST and on its own -- see migrate_harness().
+FLAT = ('state', 'turns', 'sessions', 'scratch')
+
+
+def migrate_harness():
+    """Move a flat `harness/` into `harness/forts/<key>/`.
+
+    The deployed fortress has `harness/{site,state,turns,sessions,scratch}`,
+    written when this container could only hold one fortress. It can hold
+    several (EXECUTIVE-CORE.md 11.1), so each one gets its own directory keyed
+    by `id1-id2-site`.
+
+    The key needs no loaded game: `harness/site` already holds the identity,
+    written by `check_site()` the first time it saw the fortress. So this
+    happens at RESTORE -- no DF running, no half-migrated state under a live
+    server, and no guessing.
+
+    ORDER IS THE WHOLE DESIGN. The directories move first and `site` moves last,
+    so a flat `site` present means "not finished" and re-running completes it.
+    Dying halfway can therefore never produce the one alarming state this cannot
+    interpret -- state with no site -- and the function is idempotent by
+    construction rather than by a flag written somewhere.
+    """
+    root = ROOT / HARNESS
+    site = root / 'site'
+    present = [name for name in FLAT if (root / name).is_dir()]
+    if not site.is_file():
+        if present:
+            # Reachable only by running an ungated writer directly against a
+            # fortress whose binding was never written. There is no honest way
+            # to name it, so do not invent one: say it is there, leave it
+            # exactly where it is, and let a person look (11.6).
+            print(f'harness/{{{",".join(present)}}} is present with no harness/site '
+                  'beside it, so there is no way to tell which fortress it belongs '
+                  'to. Left in place, unattributed.', flush=True)
+        return
+    fields = {}
+    for line in site.read_text(errors='replace').splitlines():
+        name, _, value = line.partition('=')
+        fields[name.strip()] = value.strip()
+    try:
+        key = '{}-{}-{}'.format(*(int(fields[f]) for f in ('id1', 'id2', 'site')))
+    except (KeyError, ValueError):
+        print(f'harness/site does not name a fortress ({sorted(fields)}); '
+              'leaving the flat layout alone.', flush=True)
+        return
+    target = root / 'forts' / key
+    target.mkdir(parents=True, exist_ok=True)
+    for name in present:
+        source, into = root / name, target / name
+        if not into.exists():
+            source.replace(into)
+            continue
+        # A previous run got this far and died, or the fortress has already
+        # written something under the new layout. Merge rather than clobber:
+        # what is already in the new place is the newer of the two -- anything
+        # written since the last attempt was written THERE. So an item both
+        # sides have means the flat copy is stale, and the stale copy goes.
+        # Leaving it behind is not harmless: `site` moves anyway, the migration
+        # reports itself finished, and every boot afterwards finds a flat
+        # directory with no site beside it and raises the unattributable alarm
+        # about a directory this function left there.
+        for item in source.iterdir():
+            if (into / item.name).exists():
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+            else:
+                item.replace(into / item.name)
+        source.rmdir()   # NOT suppressed: non-empty after the merge is a bug
+    site.replace(target / 'site')   # LAST: this is the "finished" marker
+    print(f'Moved the flat harness directory into forts/{key}/.', flush=True)
 
 
 def regroup_harness():

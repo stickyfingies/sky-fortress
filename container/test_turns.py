@@ -10,6 +10,8 @@ Runs standalone: `python3 /app/test_turns.py`.
 import asyncio, json, os, pathlib, shutil, sys, tempfile, unittest
 from unittest import mock
 
+from aiohttp.test_utils import TestClient, TestServer
+
 os.environ.setdefault('PARK_GRACE', '0.05')
 sys.path.insert(0, '/app')
 import server
@@ -190,7 +192,7 @@ class KeyPlacement(unittest.IsolatedAsyncioTestCase):
         unwritable.mkdir(mode=0o500, exist_ok=True)
         with (mock.patch.object(server, 'KEYFILE', unwritable / 'sub' / 'key'),
               mock.patch.object(server.saves, 'restore', mock.AsyncMock(return_value=None)),
-              mock.patch.object(server, 'TURNS', self.directory / 'turns')):
+              mock.patch.object(server, 'HARNESS', self.directory)):
             server.place_api_key()
             await server.restore_game()
         self.assertEqual(server.game.phase, 'ready')
@@ -214,8 +216,12 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
                              'echo "a warning nobody asked for" >&2\n'
                              'exit ${STUB_RC:-0}\n')
         self.play.chmod(0o755)
+        # A key, not a turns directory: records are filed per fortress now
+        # (EXECUTIVE-CORE.md 11.6), so the fixture has to name one the way the
+        # server does.
+        self.key = '1-2-3'
         self.patches = [
-            mock.patch.object(server, 'TURNS', self.directory / 'turns'),
+            mock.patch.object(server, 'HARNESS', self.directory),
             mock.patch.object(server, 'PLAY', str(self.play)),
             mock.patch.object(server, 'game', a_playing_game()),
             # The save is its own path with its own tests; here it must only be
@@ -231,12 +237,16 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
             patch.stop()
         shutil.rmtree(self.directory, ignore_errors=True)
 
+    @property
+    def turns(self):
+        return server.turns_dir(self.key)
+
     def record(self, session):
-        return json.loads((server.TURNS / f'{session}.json').read_text())
+        return json.loads((self.turns / f'{session}.json').read_text())
 
     async def test_a_finished_turn_leaves_a_record_and_a_log(self):
         await server.game.turn_started()
-        await server.run_turn('t1', 'dig us a dining hall')
+        await server.run_turn(self.key, 't1', 'dig us a dining hall')
         record = self.record('t1')
         self.assertEqual(record['exit'], 0)
         self.assertEqual(record['instruction'], 'dig us a dining hall')
@@ -245,7 +255,7 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
         # nothing read as a success.
         self.assertIn('designated 40 tiles', record['report'])
         self.assertNotIn('a warning nobody asked for', record['report'])
-        log = (server.TURNS / 't1.log').read_text()
+        log = (self.turns / 't1.log').read_text()
         self.assertIn('designated 40 tiles', log)
         self.assertIn('a warning nobody asked for', log)
         self.assertTrue(log.rstrip().endswith('=== exit 0 ==='), log)
@@ -254,16 +264,16 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_turn_is_recorded_as_failed(self):
         os.environ['STUB_RC'] = '3'
         await server.game.turn_started()
-        await server.run_turn('t1', 'dig us a dining hall')
+        await server.run_turn(self.key, 't1', 'dig us a dining hall')
         self.assertEqual(self.record('t1')['exit'], 3)
-        self.assertIn('=== exit 3 ===', (server.TURNS / 't1.log').read_text())
+        self.assertIn('=== exit 3 ===', (self.turns / 't1.log').read_text())
 
     async def test_a_turn_that_never_starts_is_not_left_running(self):
         """The worst outcome is a record that says "running" for ever, because
         nothing afterwards contradicts it."""
         with mock.patch.object(server, 'PLAY', str(self.directory / 'not-a-program')):
             await server.game.turn_started()
-            await server.run_turn('t1', 'dig us a dining hall')
+            await server.run_turn(self.key, 't1', 'dig us a dining hall')
         self.assertEqual(self.record('t1')['exit'], 127)
         self.assertEqual(server.game.turns, 0, 'a turn that never ran held the fortress')
 
@@ -295,7 +305,7 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(server, 'save_after_turn', watch_the_save):
             await server.game.turn_started()
-            await server.run_turn('t1', 'dig us a dining hall')
+            await server.run_turn(self.key, 't1', 'dig us a dining hall')
         self.assertEqual(seen['turns'], 1, 'the turn was released before the save')
         self.assertEqual(seen['refusal'], 'A turn is already running.')
         self.assertEqual(self.record('t1')['save'], 'backed-up')
@@ -316,7 +326,7 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
               mock.patch.object(server.saves, 'backup',
                                 mock.AsyncMock(return_value=manifest))):
             await server.game.turn_started()
-            await server.run_turn('t1', 'dig us a dining hall')
+            await server.run_turn(self.key, 't1', 'dig us a dining hall')
         self.assertEqual(self.record('t1')['save'], 'backed-up')
         self.assertEqual(server.game.phase, 'playing')
         self.assertFalse(server.game.status()['safeToStop'],
@@ -329,9 +339,10 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refusal.exception.text, 'A turn is already running.')
 
     async def test_a_turn_the_container_died_under_is_marked_lost(self):
-        server.TURNS.mkdir(parents=True)
-        server.write_record({'session': 't1', 'instruction': 'dig', 'exit': None,
-                             'started': 'then', 'finished': None, 'report': '', 'save': None})
+        self.turns.mkdir(parents=True)
+        server.write_record(self.key, {'session': 't1', 'instruction': 'dig', 'exit': None,
+                                       'started': 'then', 'finished': None,
+                                       'report': '', 'save': None})
         server.sweep_turns()
         record = self.record('t1')
         self.assertEqual(record['exit'], -1)
@@ -341,25 +352,199 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
         """The sweep has to be WIRED, not merely present. A restore that forgets
         to call it leaves the previous container's turn showing as running for
         the rest of the fortress's life, and nothing else ever contradicts it."""
-        server.TURNS.mkdir(parents=True)
-        server.write_record({'session': 't1', 'instruction': 'dig', 'exit': None,
-                             'started': 'then', 'finished': None, 'report': '', 'save': None})
+        self.turns.mkdir(parents=True)
+        server.write_record(self.key, {'session': 't1', 'instruction': 'dig', 'exit': None,
+                                       'started': 'then', 'finished': None,
+                                       'report': '', 'save': None})
         with mock.patch.object(server.saves, 'restore', mock.AsyncMock(return_value=None)):
             await server.restore_game()
         self.assertEqual(server.game.phase, 'ready')
         self.assertEqual(self.record('t1')['exit'], -1)
 
-    async def test_old_turns_are_pruned(self):
-        server.TURNS.mkdir(parents=True)
+    async def test_the_sweep_reaches_every_fortress_not_the_loaded_one(self):
+        """At boot there IS no loaded fortress -- DF is not running yet -- so a
+        sweep that asked which one would sweep nothing. A container that died
+        under a turn on A and comes back to B leaves A's record saying "running"
+        for ever, and nothing ever looks at it again (EXECUTIVE-CORE.md 11.6)."""
+        for key in ('1-2-3', '9-9-9'):
+            server.turns_dir(key).mkdir(parents=True)
+            server.write_record(key, {'session': 't1', 'instruction': 'dig',
+                                      'exit': None, 'started': 'then',
+                                      'finished': None, 'report': '', 'save': None})
+        server.sweep_turns()
+        for key in ('1-2-3', '9-9-9'):
+            record = json.loads((server.turns_dir(key) / 't1.json').read_text())
+            self.assertEqual(record['exit'], -1, key)
+
+    async def test_pruning_one_fortress_leaves_another_alone(self):
+        """KEEP_TURNS is a bound per fortress. Global, a busy fortress evicts a
+        quiet one's entire history without either being over the limit."""
+        other = '9-9-9'
+        server.turns_dir(other).mkdir(parents=True)
+        server.write_record(other, {'session': 't000', 'exit': 0})
+        self.turns.mkdir(parents=True)
         for i in range(server.KEEP_TURNS + 5):
-            server.write_record({'session': f't{i:03d}', 'exit': 0})
-            (server.TURNS / f't{i:03d}.log').write_text('x')
-        server.prune_turns()
-        kept = sorted(path.stem for path in server.TURNS.glob('*.json'))
+            server.write_record(self.key, {'session': f't{i:03d}', 'exit': 0})
+        server.prune_turns(self.key)
+        self.assertTrue((server.turns_dir(other) / 't000.json').is_file(),
+                        "pruning one fortress reached into another's records")
+
+    async def test_old_turns_are_pruned(self):
+        self.turns.mkdir(parents=True)
+        for i in range(server.KEEP_TURNS + 5):
+            server.write_record(self.key, {'session': f't{i:03d}', 'exit': 0})
+            (self.turns / f't{i:03d}.log').write_text('x')
+        server.prune_turns(self.key)
+        kept = sorted(path.stem for path in self.turns.glob('*.json'))
         self.assertEqual(len(kept), server.KEEP_TURNS)
         self.assertNotIn('t000', kept)
-        self.assertFalse((server.TURNS / 't000.log').exists(),
+        self.assertFalse((self.turns / 't000.log').exists(),
                          'the record went and its log stayed behind')
+
+
+    async def test_a_save_that_raises_does_not_fail_the_turn(self):
+        """The turn's work is already in the fortress by the time the save runs.
+
+        A save that throws -- R2 unreachable, a fortress that will not quicksave
+        -- must be recorded as a failed CHECKPOINT, not as a failed turn, and it
+        must not leave the phase somewhere the container reads as stoppable.
+        This branch used to be covered by tier 2 running a turn at the title
+        screen, where no save was possible; a turn now needs a fortress, so the
+        only thing left that reaches it is a save that actually fails.
+        """
+        with (mock.patch.object(server, 'save_after_turn', real_save_after_turn),
+              mock.patch.object(server.game, 'save_and_back_up',
+                                mock.AsyncMock(side_effect=RuntimeError('R2 said no')))):
+            await server.game.turn_started()
+            await server.run_turn(self.key, 't1', 'dig us a dining hall')
+        record = self.record('t1')
+        self.assertEqual(record['exit'], 0, 'a failed save took the turn down with it')
+        self.assertTrue(str(record['save']).startswith('failed'), record['save'])
+        self.assertIn('R2 said no', record['save'])
+        self.assertEqual(server.game.phase, 'playing')
+        self.assertEqual(server.game.turns, 0, 'a failed save held the fortress')
+
+
+class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
+    """The same turn, driven over HTTP through the real route table.
+
+    Tier 2 used to be the only place a turn was POSTed, and it ran at the title
+    screen with PLAY_BIN=/bin/echo -- so the transport was proved and the
+    fortress never was. A turn needs a key now, and tier 2 has no fortress in
+    the container that check runs in, so the round trip moved here, where the
+    identity can be stubbed and the key is real (EXECUTIVE-CORE.md 11.6).
+
+    `make_app(startup=False)` is the route table without the cleanup context
+    that raises Xvfb, x11vnc and DF. The handlers are the same objects the
+    container serves; nothing here is a stand-in for them.
+    """
+
+    IDENTITY = {'id1': 1, 'id2': 2, 'site': 3, 'name': 'Boatmurdered', 'world': 'Osaorid'}
+
+    async def asyncSetUp(self):
+        self.directory = pathlib.Path(tempfile.mkdtemp())
+        self.play = self.directory / 'play'
+        self.play.write_text('#!/bin/sh\necho "designated 40 tiles"\nexit 0\n')
+        self.play.chmod(0o755)
+        self.key = '1-2-3'
+        self.probe = mock.AsyncMock(return_value={
+            'map': True, 'fort': True, 'paused': True, 'request': False,
+            'timer': 0, 'stage': 0, 'identity': self.IDENTITY})
+        self.patches = [
+            mock.patch.object(server, 'HARNESS', self.directory),
+            mock.patch.object(server, 'PLAY', str(self.play)),
+            mock.patch.object(server, 'game', a_playing_game()),
+            mock.patch.object(server.dfhack, 'probe', self.probe),
+            mock.patch.object(server, 'save_after_turn', mock.AsyncMock(return_value='skipped')),
+        ]
+        for patch in self.patches:
+            patch.start()
+        self.client = TestClient(TestServer(server.make_app(startup=False)))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        for patch in self.patches:
+            patch.stop()
+        shutil.rmtree(self.directory, ignore_errors=True)
+
+    async def test_a_turn_posted_over_http_is_recorded_and_its_log_read_back(self):
+        response = await self.client.post('/api/turn', json={'instruction': 'dig us a dining hall'})
+        self.assertEqual(response.status, 202, await response.text())
+        session = (await response.json())['session']
+
+        record = {}
+        for _ in range(100):
+            listed = await (await self.client.get('/api/turns')).json()
+            record = next((t for t in listed['turns'] if t['session'] == session), {})
+            if record.get('exit') is not None:
+                break
+            await asyncio.sleep(0.05)
+        self.assertEqual(record.get('exit'), 0, record)
+        self.assertIn('designated 40 tiles', record['report'])
+        # Filed under the fortress that was loaded when the turn was admitted,
+        # which is the whole reason the key is sampled before the spawn.
+        self.assertTrue((server.turns_dir(self.key) / f'{session}.json').is_file())
+        self.assertEqual(listed['fortress'], self.key)
+
+        log = await (await self.client.get(f'/api/turns/{session}/log')).text()
+        self.assertIn('designated 40 tiles', log)
+        self.assertIn('=== exit 0 ===', log)
+        self.assertEqual(server.game.turns, 0, 'the fortress was never released')
+
+    async def test_the_turn_list_says_why_it_is_empty_with_no_fortress(self):
+        self.probe.return_value = {**self.probe.return_value, 'identity': None}
+        listed = await (await self.client.get('/api/turns')).json()
+        self.assertEqual(listed['turns'], [])
+        self.assertIn('No fortress is loaded', listed['reason'])
+
+    async def test_a_turn_with_no_fortress_is_refused_and_claims_nothing(self):
+        self.probe.return_value = {**self.probe.return_value, 'identity': None}
+        response = await self.client.post('/api/turn', json={'instruction': 'dig'})
+        self.assertEqual(response.status, 409)
+        self.assertIn('No fortress is loaded', await response.text())
+        self.assertEqual(server.game.turns, 0, 'a refused turn kept the claim')
+        self.assertFalse((self.directory / 'forts').exists(),
+                         'a refused turn made a directory to file itself under')
+
+    async def test_a_turn_arriving_during_the_save_is_told_a_turn_is_running(self):
+        """The ordering the claim exists to protect, from outside.
+
+        A turn ends by saving, and for the length of that save the phase is not
+        'playing' while the turn is still held. `identify()` answers None for
+        any phase but 'playing', so asking WHICH fortress before claiming would
+        answer this request with "no fortress is loaded, open one from the title
+        screen" -- about a fortress that is loaded, during a turn that is
+        plainly running. That is the exact misdirection turn_started() orders
+        its own two checks to avoid, and it is invisible from inside
+        turn_started() because the ordering under test is start_turn's.
+        """
+        server.game.phase = 'saving'
+        server.game.turns = 1
+        response = await self.client.post('/api/turn', json={'instruction': 'dig'})
+        self.assertEqual(response.status, 409)
+        text = await response.text()
+        self.assertEqual(text, 'A turn is already running.')
+        self.assertNotIn('fortress', text.lower())
+
+    async def test_a_turn_log_cannot_be_asked_for_by_path(self):
+        """With a fortress, and that is the point.
+
+        At the title screen this check passes for every session id there is,
+        well-formed or not, because the handler 404s before it ever looks at the
+        name -- a check that cannot fail. So: a fortress is loaded, a well-formed
+        id that names nothing gets an honest 404, and only then does the
+        traversal get refused.
+        """
+        response = await self.client.get('/api/turns/t404/log')
+        self.assertEqual(response.status, 404, 'a well-formed id did not reach the lookup')
+        self.assertIn('No log for that turn', await response.text())
+        # An HTTP client resolves `..` out of a path before it sends it, so the
+        # traversal is put to the handler the way a hand-written request puts
+        # it: as the session id itself.
+        request = mock.Mock(match_info={'session': '../../etc/passwd'})
+        with self.assertRaises(server.web.HTTPBadRequest):
+            await server.turn_log(request)
 
 
 class WhichFortress(unittest.IsolatedAsyncioTestCase):

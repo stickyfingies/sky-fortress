@@ -9,17 +9,32 @@ DFKIT=${DFKIT_ROOT:-/app/dfkit}
 # Where the fortress keeps its own harness data.
 #
 # At /opt this resolved through /opt/forts/.active, the one record of which of
-# several fortresses was live. Sky Fortress hosts exactly one game per container,
-# so there is nothing to resolve and the whole mechanism collapses to a constant
-# (EXECUTIVE-CORE.md 2.1). Keep the function: every caller is written against it,
-# and a single definition is still the one place the path is decided.
+# several fortresses was live. Sky Fortress was built on the premise of one game
+# per container, so it collapsed to a constant -- and the premise was wrong: a
+# container holds at most one ACTIVE fortress and any number of dormant ones
+# (EXECUTIVE-CORE.md 11.1). So the path is per-fortress again, keyed by the
+# identity the loaded game reports.
 #
-# It lives under DF_ROOT rather than inside DF's own userdata tree because it is
-# ours, not DF's - and because it has to be named explicitly in saves.py's
+# $HARNESS lives under DF_ROOT rather than inside DF's own userdata tree because
+# it is ours, not DF's - and because it has to be named explicitly in saves.py's
 # SAVE_DIRS to survive a container restart (EXECUTIVE-CORE.md 2.2).
 HARNESS=${DFK_HARNESS:-$DF/harness}
+# Filled in by require_site / require_site_or_none, which already make the round
+# trip this needs -- `dfkit/sitecheck` prints `SITE-OK <key>`, so the key and the
+# permission to act are one answer rather than two that can disagree.
+FORT_KEY=''
 fortpath() {  # fortpath <relative path>
-    printf '%s/%s\n' "$HARNESS" "$1"
+    # No key means no gate ran, and a fortpath before the gate is the bug this
+    # whole layout exists to make impossible: it is how a caller would write an
+    # anchor into a directory no fortress owns. Die rather than fall back to
+    # $HARNESS, which is what the flat layout was.
+    if [ -z "$FORT_KEY" ]; then
+        echo "BUG: fortpath '$1' before the fortress gate ran. No fortress directory" >&2
+        echo "     is resolved, and falling back to the shared root is how the old" >&2
+        echo "     flat layout came back. This is a missing gate, not a missing file." >&2
+        return 70
+    fi
+    printf '%s/forts/%s/%s\n' "$HARNESS" "$FORT_KEY" "$1"
 }
 # DF emits CP437; ASCII passes through unchanged so this is safe on all output.
 #
@@ -337,11 +352,18 @@ build_spec() {
 # Gate for verbs that drive DFHack plugins directly and so never pass through
 # util.require_fort(). Fails closed: if we cannot confirm which fortress is
 # loaded, we do not act on it.
+# The key travels with the permission. `sitecheck` prints `SITE-OK <key>`; both
+# gates below read it out of the same line, so there is no second round trip and
+# no way for the key to name a different fortress than the one just approved.
+site_key_from() {
+    printf '%s\n' "$1" | sed -n 's/.*SITE-OK \([0-9-]*\).*/\1/p' | head -1
+}
 require_site() {
     local out
     out=$(run_lua dfkit/sitecheck 2>&1)
     case "$out" in
-        *SITE-OK*)     return 0 ;;
+        *SITE-OK*)     FORT_KEY=$(site_key_from "$out"); [ -n "$FORT_KEY" ] && return 0
+                       echo "ERROR: the fortress gate passed but named no fortress" >&2; return 1 ;;
         *SITE-NOFORT*) echo "ERROR: no fortress is loaded" >&2; return 1 ;;
         *)             printf '%s\n' "$out" >&2; return 1 ;;
     esac
@@ -362,7 +384,8 @@ require_site_or_none() {
     local out
     out=$(run_lua dfkit/sitecheck 2>&1)
     case "$out" in
-        *SITE-OK*|*SITE-NOFORT*) return 0 ;;
+        *SITE-OK*)     FORT_KEY=$(site_key_from "$out"); return 0 ;;
+        *SITE-NOFORT*) return 0 ;;   # no fortress, so no key, and none is needed
         *) printf '%s\n' "$out" >&2; return 1 ;;
     esac
 }
@@ -393,7 +416,12 @@ df_display() {
     return 1
 }
 
-REPORTS=$(fortpath harness-reports.md)
+# The builder's inbox, and it is deliberately NOT per-fortress. A harness report
+# is about the rig -- a verb that lied, a tool that failed -- and filing those
+# into whichever fortress happened to be loaded scatters one person's inbox
+# across directories they would have to know to look in. It also means `report`
+# needs no fortpath, so it cannot be the caller that trips the gate.
+REPORTS="$HARNESS/harness-reports.md"
 
 # File a harness problem for a builder to read LATER. (JOURNAL 49)
 #

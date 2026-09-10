@@ -1881,6 +1881,103 @@ consequences worth writing down before anyone starts:
    the `case` labels, and make *that* a tier-0 check; then the list is generated
    and stays true as the surface changes. Step 0, whatever else is decided here.
 
+**Done (step 4.)** -- 3., 4. and 5. are closed; 1. and 2. are half closed, and
+the halves are worth naming. 1. and 2. each describe two things: per-fortress
+resolution and the *pin* that keeps three resolvers agreeing mid-turn; a
+`start_turn()` that refuses *no fortress* and one that refuses the *wrong*
+fortress. Step 4 lands the first of each. The pin and the wrong-fortress refusal
+are step 5, and they are the reason this step is not deployable on its own. The
+no-fortress refusal arrived here rather than in step 5 because `run_turn()` files
+its record under a key and hands `play` the same one: with no fortress there is
+no key, and there is nowhere for the turn to go.
+
+`harness/` is
+`harness/forts/<key>/{site,state,turns,sessions,scratch}`, keyed
+`id1-id2-site`. The key is plain and greppable on purpose: a shell script has to
+derive it from a `site` file with no game running, and a structured one would
+have needed a parser in `dfk`, in `play` and in `saves.py` before anything could
+be migrated.
+
+**The key travels back on the line that grants permission.** `dfkit/sitecheck`
+already made the round trip that says whether this fortress may be acted on; it
+now prints `SITE-OK <key>`, and `require_site` reads both out of the same
+answer. Asking twice -- once for permission, once for the name -- is two answers
+that can disagree, and the window between them is exactly the one §11.5 is
+about.
+
+**Both resolvers die rather than fall back.** `fortpath()` in `dfk` and in
+`util.lua` refuse to resolve when no fortress is bound, with a message that says
+this is a missing gate and not a missing file. A fallback to the shared root is
+how the flat layout would quietly come back, one verb at a time, and it would
+work perfectly until two fortresses shared an anchor.
+
+**The turn claims the fortress before it asks which one it is,** and that order
+is load-bearing. `identify()` answers `None` for any phase but `playing`, and
+the last thing a turn does is save -- so identifying first would answer a
+request arriving in that window with "no fortress is loaded, open one from the
+title screen" about a fortress that is loaded, during a turn that is plainly
+running. That is the same misdirection `turn_started()` orders its own two
+checks to avoid. Inside the claim the phase is guaranteed `playing`, so a `None`
+there means genuinely no fortress, or DFHack could not be asked -- two different
+sentences, both true when they are said.
+
+**Migration is ordered, not flagged.** The directories move first and `site`
+moves last, so a flat `site` still present means "unfinished" and re-running
+completes it; idempotence is a property of the order rather than of a marker
+somebody has to remember to write. The merge branch deletes the flat copy of
+anything the new place already has -- the new place is the newer of the two,
+because anything written since the last attempt was written there. Leaving it
+was not harmless: `site` moves regardless, the migration reports itself
+finished, and every boot afterwards finds a flat `state/` with no `site` beside
+it and raises 5.'s unattributable alarm about a directory this code left there.
+
+**What moved between tiers, and why that is not a weakening.** Tier 2's first
+check runs with no fixture on purpose -- it is the one that must still work
+after a DF version bump -- so its container has no fortress, and a turn now
+needs one. The end-to-end HTTP round trip (202 -> record -> log) moved to tier
+1, where `make_app(startup=False)` mounts the real route table without raising
+DF and a stubbed identity supplies a key. Nothing was lost: that check ran at
+the title screen with `PLAY_BIN=/bin/echo`, so it never had a fortress either.
+What tier 2 asserts now is the refusal, and that the refusal says *no fortress*
+rather than blaming the bridge. The path-traversal check moved with it for a
+different reason: at the title screen every session id 404s, well-formed or not,
+so it was passing without ever reaching the guard it exists to test. It now runs
+with a fortress, behind a well-formed id that 404s honestly.
+
+**`test_switch`'s forge means something different now.** It writes a mismatched
+`site` into `forts/<key>/site` -- the fortress's own file, not a shared one --
+so what it measures is still the comparison and not a second fortress. The
+standing gap is unchanged: no test has loaded a genuinely different
+`(id1,id2,site)` into a bound container and watched the binding refuse.
+
+**The unattributable alarm fired on its first real run, and was right.**
+`test_fortress` writes its scratch scripts into `harness/scratch/`, left an empty
+one behind, and the restore later in the same test reported a flat directory it
+could not attribute -- 5.'s case, raised by the test that exists to check for
+it. The scratch moved under the fortress's own directory, where a turn's scratch
+already goes. Worth saying because the alarm cost nothing and found something
+the same day it was written.
+
+**Both new fixes were put to a negative control**, because a check that has
+never failed is a check nobody has read. Reverting `start_turn` to
+identify-then-claim makes the save-window test fail with exactly the sentence
+the ordering exists to prevent -- `'No fortress is loaded. Open one from the
+title screen first...' != 'A turn is already running.'`. Restoring the
+skip-if-exists merge and the suppressed `rmdir` makes the migration test fail on
+`the merged-from directory was left behind`. Neither test passes because the bug
+is absent from the file; both pass because the fix is present.
+
+**This step opens the §11.5 window rather than closing it.** Per-fortress
+directories mean a mid-turn switch now silently resolves into *another
+fortress's* directory, where before it resolved into the one shared one. Step 5
+-- the pin -- closes it. Land them together; `main` between the two is not a
+deployable SHA.
+
+Known red, deliberately: tier 3's `SMOKE_TURN=1` block drives a turn through the
+UI against a container with no fortress, and now waits for a turn row that will
+never appear. Giving that container a restored fixture changes what tier 3
+costs, which is a decision and not a fix.
+
 ### 11.7 What does not change, and why say so
 
 The Worker, the single DO named `private-fortress`, `max_instances: 1`, R2

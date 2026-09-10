@@ -53,7 +53,22 @@ KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/opt/df/secrets/openrouter.
 # also what a fresh turn carries forward (EXECUTIVE-CORE.md 8.3).
 PLAY = os.environ.get('PLAY_BIN', '/app/dfkit/play')
 HARNESS = Path(os.environ.get('DFK_HARNESS', str(saves.ROOT / saves.HARNESS)))
-TURNS = HARNESS / 'turns'
+
+
+def fort_key(identity):
+    """The name a fortress's directory is filed under, or None.
+
+    Must agree character for character with `util.site_key()` and with the key
+    `dfkit/sitecheck` prints, because a turn's record is written by THIS process
+    and read by `play` running as another user (EXECUTIVE-CORE.md 11.6).
+    """
+    if not identity:
+        return None
+    return f'{identity["id1"]}-{identity["id2"]}-{identity["site"]}'
+
+
+def turns_dir(key):
+    return HARNESS / 'forts' / key / 'turns'
 # Keep the last N turn records. Same bound, same reason as the turn script's own
 # housekeeping: everything here rides in every R2 snapshot.
 KEEP_TURNS = 20
@@ -420,20 +435,21 @@ screen = Screen()
 # the third state is a sessions tab showing a turn that has been over for a day.
 
 
-def write_record(record):
+def write_record(key, record):
     """Publish a turn record atomically. A half-written record read by the UI
     (or by the next turn's carry-forward) is worse than a missing one."""
-    TURNS.mkdir(parents=True, exist_ok=True)
-    temporary = TURNS / f'.{record["session"]}.json.tmp'
+    turns = turns_dir(key)
+    turns.mkdir(parents=True, exist_ok=True)
+    temporary = turns / f'.{record["session"]}.json.tmp'
     temporary.write_text(json.dumps(record))
-    temporary.replace(TURNS / f'{record["session"]}.json')
+    temporary.replace(turns / f'{record["session"]}.json')
 
 
-def read_records():
-    """Every turn record, newest first. Unreadable ones are skipped rather than
-    failing the list: one bad file must not hide the rest."""
+def read_records(key):
+    """One fortress's turn records, newest first. Unreadable ones are skipped
+    rather than failing the list: one bad file must not hide the rest."""
     records = []
-    for path in sorted(TURNS.glob('*.json'), reverse=True):
+    for path in sorted(turns_dir(key).glob('*.json'), reverse=True):
         try:
             records.append(json.loads(path.read_text()))
         except (OSError, ValueError):
@@ -450,26 +466,42 @@ def sweep_turns():
     Nothing else notices, which is the same silent-state failure as an anchor
     that quietly stops being fixed. Run at startup, after the restore, so it also
     catches a record that came back from R2 mid-turn.
+
+    Over EVERY fortress, not the loaded one -- and at boot there is no loaded
+    one. A container that died under a turn on A and comes back to B would
+    otherwise leave A's record saying "running" for ever, and nothing would ever
+    look at it again (EXECUTIVE-CORE.md 11.6).
     """
-    for record in read_records():
-        if record.get('exit') is None:
-            record['exit'] = -1
-            record['report'] = ((record.get('report') or '').rstrip() + '\n'
-                                'The container stopped while this turn was running. '
-                                'What it had already done to the fortress is done; '
-                                'what it had not is not.').strip()
-            write_record(record)
-            print(f'Turn {record["session"]} was still running at shutdown; marked lost.', flush=True)
+    for fort in sorted((HARNESS / 'forts').glob('*/turns')):
+        key = fort.parent.name
+        for record in read_records(key):
+            if record.get('exit') is None:
+                record['exit'] = -1
+                record['report'] = ((record.get('report') or '').rstrip() + '\n'
+                                    'The container stopped while this turn was running. '
+                                    'What it had already done to the fortress is done; '
+                                    'what it had not is not.').strip()
+                write_record(key, record)
+                print(f'Turn {record["session"]} ({key}) was still running at shutdown; '
+                      'marked lost.', flush=True)
 
 
-def prune_turns():
-    for path in sorted(TURNS.glob('*.json'), reverse=True)[KEEP_TURNS:]:
+def prune_turns(key):
+    """Per fortress, and that is the point: a global bound lets a busy fortress
+    evict a quiet one's entire history without either being over the limit."""
+    for path in sorted(turns_dir(key).glob('*.json'), reverse=True)[KEEP_TURNS:]:
         path.unlink(missing_ok=True)
         path.with_suffix('.log').unlink(missing_ok=True)
 
 
-async def run_turn(session, instruction):
+async def run_turn(key, session, instruction):
     """Run one turn to completion, then save the fortress, then release it.
+
+    `key` is sampled ONCE, by the caller, before the turn spawns, and every
+    record this function writes goes there -- not to wherever the game happens
+    to be by the time it finishes. A player who switches fortresses mid-turn
+    must not split one turn's record across two directories
+    (EXECUTIVE-CORE.md 11.5).
 
     Ordering is deliberate. The save happens BEFORE turn_finished(), so a second
     request arriving during it is refused as "a turn is already running" rather
@@ -480,8 +512,8 @@ async def run_turn(session, instruction):
     record = {'session': session, 'instruction': instruction, 'exit': None,
               'started': datetime.now(timezone.utc).isoformat(),
               'finished': None, 'report': '', 'save': None}
-    write_record(record)
-    log = TURNS / f'{session}.log'
+    write_record(key, record)
+    log = turns_dir(key) / f'{session}.log'
     report = []
     try:
         with log.open('w') as sink:
@@ -489,8 +521,11 @@ async def run_turn(session, instruction):
                 turn = await asyncio.create_subprocess_exec(
                     PLAY, instruction, cwd=saves.ROOT,
                     # The turn script names its own session directory from this,
-                    # so the transcript and the record here share one id.
-                    env={**os.environ, 'PLAY_SESSION': session},
+                    # so the transcript and the record here share one id -- and
+                    # PLAY_FORT hands it the SAME fortress this record is filed
+                    # under, rather than letting it ask the game a second time
+                    # and get a different answer.
+                    env={**os.environ, 'PLAY_SESSION': session, 'PLAY_FORT': key},
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             except OSError as error:
                 # The turn never started. Say so in the log rather than leaving a
@@ -529,8 +564,8 @@ async def run_turn(session, instruction):
         # ever and can never be followed by another one.
         with suppress(Exception):
             record['save'] = await save_after_turn()
-        write_record(record)
-        prune_turns()
+        write_record(key, record)
+        prune_turns(key)
         await game.turn_finished()
 
 
@@ -694,12 +729,33 @@ async def start_turn(request):
     # what refuses the second click, and a spawn that precedes it is a turn that
     # already exists by the time anything checks. Same discipline the /command
     # endpoint at /opt needed, for the same reason (EXECUTIVE-CORE.md 2.6).
+    #
+    # The claim also comes before asking WHICH fortress, and that order is not
+    # arbitrary either. `identify()` answers None whenever the phase is not
+    # 'playing', and the last thing a turn does is save -- so a request arriving
+    # in that window would be told "no fortress is loaded, open one from the
+    # title screen" about a fortress that is loaded and a turn that is plainly
+    # running. That is the exact misdirection turn_started() orders its own two
+    # checks to avoid. Inside the claim the phase is guaranteed 'playing', so a
+    # None here means genuinely no fortress, or DFHack could not be asked.
     await game.turn_started()
     try:
+        # `identify(force=True)` rather than the cached answer: the cache is
+        # five seconds old at worst, and five seconds is long enough for a
+        # player to have left one fortress for another (11.5). A turn admitted
+        # against a stale identity would file its record under a fortress it
+        # never touched.
+        key = fort_key(await game.identify(force=True))
+        if not key:
+            raise web.HTTPConflict(
+                text=game.fortress_error and
+                f'Cannot tell which fortress is loaded: {game.fortress_error}'
+                or 'No fortress is loaded. Open one from the title screen first; '
+                   'the container starts there and only a person can choose.')
         session = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        while (TURNS / f'{session}.json').exists():
+        while (turns_dir(key) / f'{session}.json').exists():
             session += 'a'   # same second as a previous turn; never overwrite one
-        asyncio.create_task(run_turn(session, instruction))
+        asyncio.create_task(run_turn(key, session, instruction))
     except Exception:
         await game.turn_finished()
         raise
@@ -707,7 +763,22 @@ async def start_turn(request):
 
 
 async def list_turns(request):
-    return web.json_response({'turns': read_records()[:KEEP_TURNS]},
+    """One fortress's turns -- the loaded one's.
+
+    With no fortress loaded this is an empty list WITH A REASON, not a 500 and
+    not the union of every fortress's history. The sessions tab is a record of
+    what the agent did to the fortress in front of you, and mixing two of them
+    is how a turn on A gets read as a turn on B.
+    """
+    key = fort_key(await game.identify())
+    if not key:
+        return web.json_response(
+            {'turns': [],
+             'reason': game.fortress_error and
+             f'Cannot tell which fortress is loaded: {game.fortress_error}'
+             or 'No fortress is loaded, so there are no turns to show.'},
+            headers={'Cache-Control': 'no-store'})
+    return web.json_response({'turns': read_records(key)[:KEEP_TURNS], 'fortress': key},
                              headers={'Cache-Control': 'no-store'})
 
 
@@ -716,7 +787,10 @@ async def turn_log(request):
     session = request.match_info['session']
     if not re.fullmatch(r'[0-9A-Za-z_-]{1,64}', session):
         raise web.HTTPBadRequest(text='Not a turn id.')
-    log = TURNS / f'{session}.log'
+    key = fort_key(await game.identify())
+    if not key:
+        raise web.HTTPNotFound(text='No fortress is loaded, so there are no turn logs.')
+    log = turns_dir(key) / f'{session}.log'
     if not log.is_file():
         raise web.HTTPNotFound(text='No log for that turn.')
     return web.Response(text=log.read_text(errors='replace'),
@@ -856,21 +930,6 @@ async def launch(app):
             await child.wait()
 
 
-app = web.Application(client_max_size=4096)
-app.cleanup_ctx.append(launch)
-app.add_routes([web.get('/', home), web.get('/manifest.webmanifest', manifest),
-                web.get('/api/status', status),
-                web.post('/api/start', start), web.post('/api/backup', retry_backup),
-                web.post('/api/save', save_game), web.post('/api/turn', start_turn),
-                web.get('/api/turns', list_turns),
-                web.post('/api/screen/take', take_screen),
-                web.post('/api/screen/drop', drop_screen),
-                web.get('/api/turns/{session}/log', turn_log),
-                web.get('/websockify', websocket)])
-app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
-app.router.add_static('/assets/', '/app/assets', show_index=False)
-
-
 @web.middleware
 async def revalidate_assets(request, handler):
     """The page and its code have to redeploy together.
@@ -887,8 +946,35 @@ async def revalidate_assets(request, handler):
     return response
 
 
-app.middlewares.append(revalidate_assets)
+def make_app(startup=True):
+    """The route table, on its own, so something other than a container can hold it.
+
+    `startup=False` leaves out the cleanup context that raises Xvfb, x11vnc and
+    DF. That is what lets a unit test drive the ENDPOINTS -- POST a turn, read
+    the record back, fetch the log -- without a game, which is the only tier
+    below 3 where the HTTP round trip has ever been exercised end to end. The
+    handlers are the same objects either way; nothing about the wiring is
+    special-cased for tests.
+    """
+    app = web.Application(client_max_size=4096)
+    if startup:
+        app.cleanup_ctx.append(launch)
+    app.add_routes([web.get('/', home), web.get('/manifest.webmanifest', manifest),
+                    web.get('/api/status', status),
+                    web.post('/api/start', start), web.post('/api/backup', retry_backup),
+                    web.post('/api/save', save_game), web.post('/api/turn', start_turn),
+                    web.get('/api/turns', list_turns),
+                    web.post('/api/screen/take', take_screen),
+                    web.post('/api/screen/drop', drop_screen),
+                    web.get('/api/turns/{session}/log', turn_log),
+                    web.get('/websockify', websocket)])
+    app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
+    app.router.add_static('/assets/', '/app/assets', show_index=False)
+    app.middlewares.append(revalidate_assets)
+    return app
+
+
 # Guarded so the module can be imported by a test. Everything above is
 # declarative; nothing starts until this runs.
 if __name__ == '__main__':
-    web.run_app(app, host='0.0.0.0', port=8080, shutdown_timeout=30)
+    web.run_app(make_app(), host='0.0.0.0', port=8080, shutdown_timeout=30)

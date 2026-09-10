@@ -113,14 +113,36 @@ def main():
     check('the harness directory is setgid to the shared group',
           stat.st_gid == harness_gid and bool(stat.st_mode & 0o2000), oct(stat.st_mode))
 
+    # State is per-fortress now (EXECUTIVE-CORE.md 11.6), and that adds a level
+    # nobody owns in advance: `forts/<key>/` is created by whichever principal
+    # gets there first -- root at migration, the game through DFHack's
+    # mkdir_recursive, or the agent through `play`'s mkdir -p. Neither of the
+    # last two passes a mode, so whether the OTHER principal can write inside
+    # afterwards rests entirely on the parent being setgid and both umasks being
+    # 002. Both crossings are checked below, in both orders, because getting one
+    # right and the other wrong looks identical until the second turn.
+    fort = harness / 'forts' / '1-2-3'
+
     # Both sides write with umask 002, as server.py and play do.
-    result = run_as('dwarf', f'umask 002; mkdir -p {harness}/state && '
-                             f'echo 12,34,56 > {harness}/state/probe-anchor && echo OK')
-    check('the game can write the harness state directory', 'OK' in result.stdout,
-          refused(result))
-    result = run_as('agent', f'echo 78,90,12 > {harness}/state/probe-anchor && echo OK')
+    result = run_as('dwarf', f'umask 002; mkdir -p {fort}/state && '
+                             f'echo 12,34,56 > {fort}/state/probe-anchor && echo OK')
+    check('the game can create its fortress directory and write state',
+          'OK' in result.stdout, refused(result))
+    mode = fort.stat().st_mode
+    check('a fortress directory the GAME made is setgid and group-writable',
+          fort.stat().st_gid == harness_gid and mode & 0o2070 == 0o2070, oct(mode))
+    result = run_as('agent', f'echo 78,90,12 > {fort}/state/probe-anchor && echo OK')
     check('the agent can update a file the game wrote', 'OK' in result.stdout,
           refused(result))
+    # The other crossing: the AGENT creates a fortress directory (which is what
+    # `play` does on the first turn of a fortress) and the game writes into it.
+    other = harness / 'forts' / '4-5-6'
+    result = run_as('agent', f'umask 002; mkdir -p {other}/sessions && echo OK')
+    check('the agent can create a fortress directory', 'OK' in result.stdout,
+          refused(result))
+    result = run_as('dwarf', f'umask 002; echo 12,34,56 > {other}/sessions/probe && echo OK')
+    check('the game can write into a fortress directory the agent made',
+          'OK' in result.stdout, refused(result))
 
     result = run_as('agent', f'umask 002; echo filed > {harness}/probe-report && echo OK')
     check('the agent can write into the harness directory', 'OK' in result.stdout,
@@ -129,7 +151,8 @@ def main():
     check('the game can update a file the agent wrote', 'OK' in result.stdout,
           refused(result))
 
-    for leftover in (harness / 'state' / 'probe-anchor', harness / 'probe-report'):
+    for leftover in (fort / 'state' / 'probe-anchor', harness / 'probe-report',
+                     other / 'sessions' / 'probe'):
         leftover.unlink(missing_ok=True)
 
     # --- the turn refuses to run without a key -----------------------------
@@ -142,12 +165,16 @@ def main():
     # Seed more sessions and scratch directories than the turn is allowed to
     # keep, first. Housekeeping runs before the key check on purpose, so this
     # one no-model turn exercises both.
-    sessions, scratch = harness / 'sessions', harness / 'scratch'
+    sessions, scratch = fort / 'sessions', fort / 'scratch'
     run_as('dwarf', f'umask 002; mkdir -p {sessions} {scratch} && '
                     f'for i in $(seq -w 1 25); do '
                     f'  touch {sessions}/seed-$i.jsonl; mkdir -p {scratch}/seed-$i; done')
 
+    # PLAY_FORT, because there is no game in this container to ask which fortress
+    # is loaded -- and because the same env_keep that carries it is what the
+    # check below actually measures.
     result = run_as('dwarf', 'OPENROUTER_KEYFILE=/opt/df/secrets/definitely-absent '
+                             'PLAY_FORT=1-2-3 '
                              '/app/dfkit/play "dig us a dining hall"')
     check('a turn with no key fails', result.returncode != 0, f'rc={result.returncode}')
     check('a turn with no key says the turn did not run',
@@ -165,6 +192,19 @@ def main():
           ', '.join(kept[:3]))
     dirs = sorted(p.name for p in scratch.iterdir() if p.is_dir())
     check('a turn prunes old scratch directories', len(dirs) == 20, f'{len(dirs)} left')
+    # ...and it pruned THIS fortress's, not every fortress's. Global pruning is
+    # what makes a busy fortress evict a quiet one's history (11.6).
+    check('pruning did not reach into another fortress',
+          (other / 'sessions').is_dir(), str(other))
+
+    # A turn with no fortress and no override must stop, and say which of the
+    # two reasons it stopped for. Before this it would have run against
+    # whichever directory the flat layout handed it.
+    result = run_as('dwarf', 'OPENROUTER_KEYFILE=/opt/df/secrets/definitely-absent '
+                             '/app/dfkit/play "dig us a dining hall"')
+    check('a turn with no fortress refuses, and not for want of a key',
+          result.returncode != 0 and 'no fortress is loaded' in result.stderr
+          and 'did NOT run' in result.stderr, refused(result))
 
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nALL CHECKS PASSED', flush=True)
     return 1 if fails else 0

@@ -75,6 +75,14 @@ try {
   // SMOKE_TURN=1 sends a real instruction through the pane. Off by default and
   // deliberately: against a deployed service this hands someone's fortress to
   // the agent. Run it against a container started with PLAY_BIN=/bin/echo.
+  //
+  // KNOWN RED as of the per-fortress harness layout (EXECUTIVE-CORE.md 11.6):
+  // a turn is filed under the fortress it ran against, so POST /api/turn now
+  // refuses with 409 when none is loaded -- and the container check.sh starts
+  // for tier 3 has no fortress in it. Everything below waits for a turn row
+  // that will never appear. Fixing it means giving the UI container a restored
+  // fixture, which is a change to what tier 3 costs; until then this block is
+  // known to fail and is not evidence of a UI regression.
   if (process.env.SMOKE_TURN === '1') {
     await page.locator('#instruction').fill('dig us a dining hall');
     await page.locator('#send').click();

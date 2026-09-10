@@ -74,6 +74,24 @@ else
 fi
 
 echo "== the directory both principals write =="
+# WHICH fortress's directory. State is per-fortress (EXECUTIVE-CORE.md 11.6), so
+# the probes below have to name one; with nothing loaded there is no directory
+# to probe and saying so beats probing the wrong one.
+FORT=''
+if [ "$loaded" = 1 ]; then
+    FORT=$("$DF/dfhack-run" dfkit/sitecheck 2>/dev/null \
+           | sed -n 's/.*SITE-OK \([0-9-]*\).*/\1/p' | head -1)
+fi
+if [ -n "$FORT" ]; then
+    FORTDIR="$HARNESS/forts/$FORT"
+    ok "the loaded fortress resolves to forts/$FORT"
+elif [ "$loaded" = 1 ]; then
+    FORTDIR=''
+    bad "a fortress is loaded but the harness cannot name its directory"
+else
+    FORTDIR=''
+    warn "no fortress loaded, so no fortress directory to check"
+fi
 # THE restore-shaped failure, checked by writing rather than by stat. A mode
 # that looks right and a write that fails are the same picture from outside.
 for who in dwarf agent; do
@@ -85,9 +103,11 @@ for who in dwarf agent; do
         bad "$who CANNOT write $HARNESS -- a restore took the shared group off it"
         echo "        the agent will read the fortress anchor and fail to update it"
     fi
-    probe="$HARNESS/state/.doctor-$who-$$"
-    if as "$who" touch "$probe" 2>/dev/null; then ok "$who can write harness/state"; rm -f "$probe"
-    else bad "$who cannot write $HARNESS/state"; fi
+    [ -z "$FORTDIR" ] && continue
+    probe="$FORTDIR/state/.doctor-$who-$$"
+    if as "$who" mkdir -p "$FORTDIR/state" 2>/dev/null && as "$who" touch "$probe" 2>/dev/null; then
+        ok "$who can write forts/$FORT/state"; rm -f "$probe"
+    else bad "$who cannot write $FORTDIR/state"; fi
 done
 # setgid is what keeps a file one principal creates readable by the other. The
 # write probes above pass without it -- right up until the two users create
@@ -98,8 +118,11 @@ else bad "$HARNESS lost its setgid bit; new files will not be group-shared"; fi
 # is a file the group cannot write. Ask for a VIOLATION rather than for an
 # example -- "is ANY file group-writable" is answered yes by one good file among
 # ten bad ones, and would report a umask that has not held since the restore.
-locked=$(find "$HARNESS" -maxdepth 2 -type f -user dwarf ! -perm -g+w -print -quit 2>/dev/null)
-if [ -z "$(find "$HARNESS" -maxdepth 2 -type f -user dwarf -print -quit 2>/dev/null)" ]; then
+# maxdepth 4, not 2: state lives at forts/<key>/state/anchor now, and a depth
+# that stops short finds no files at all -- which prints as "DF has not written
+# anything yet" on a fortress that has been played for a year.
+locked=$(find "$HARNESS" -maxdepth 4 -type f -user dwarf ! -perm -g+w -print -quit 2>/dev/null)
+if [ -z "$(find "$HARNESS" -maxdepth 4 -type f -user dwarf -print -quit 2>/dev/null)" ]; then
     warn "DF has not written anything under $HARNESS yet"
 elif [ -n "$locked" ]; then
     bad "$locked is not group-writable; the agent cannot update what DF writes"

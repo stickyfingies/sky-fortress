@@ -35,11 +35,18 @@ RUN curl -fL --retry 3 https://github.com/DFHack/dfhack/releases/download/53.16-
 # `dwarf`. An agent that means to write the harness can still do it that way.
 # Closing that would mean restricting the DFHack RPC surface, and DFHack is the
 # agent's whole medium. See EXECUTIVE-CORE.md 2.4.
+# PLAY_FORT names which fortress's directory the turn writes into. It is the
+# same capability class as DFK_HARNESS, which the list already carries: the game
+# user has always been able to direct where the agent writes, and this narrows
+# that from a whole root to one subdirectory of it. It is `env_keep` and not
+# `--preserve-env` for the reason recorded in `play`: preserving on the command
+# line needs the SETENV tag, which would let the caller put ANY variable into
+# the agent's environment.
 RUN groupadd --gid 1003 harness \
     && useradd --create-home --uid 1001 --groups harness dwarf \
     && useradd --create-home --uid 1002 --groups harness agent \
     && printf '%s\n' \
-         'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE OPENROUTER_BASE_URL"' \
+         'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_FORT PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE OPENROUTER_BASE_URL"' \
          'dwarf ALL=(agent) NOPASSWD: /app/dfkit/play' > /etc/sudoers.d/agent \
     && chmod 440 /etc/sudoers.d/agent \
     && visudo -cf /etc/sudoers.d/agent
@@ -75,9 +82,16 @@ COPY container/dfhack/blueprints /opt/df/dfhack-config/blueprints
 # gives the right GROUP and still mode 644, and the second principal to touch a
 # file cannot write it -- which surfaces as a restored fortress whose anchor the
 # agent can read and not update.
+#
+# `forts/` and not `forts/<key>/state`: which fortresses a container holds is
+# not knowable at build time (EXECUTIVE-CORE.md 11.1), so each fortress's
+# directory is made by whichever principal reaches it first and inherits the
+# group and the setgid bit from this one. Pre-creating a flat `state/` here is
+# what left an empty directory in the shared root looking exactly like the old
+# layout coming back.
 RUN chown -R root:root /opt/df \
     && chown -R dwarf:dwarf /opt/df/userdata /opt/df/prefs /opt/df/dfhack-config \
-    && install -o dwarf -g harness -m 2775 -d /opt/df/harness /opt/df/harness/state \
+    && install -o dwarf -g harness -m 2775 -d /opt/df/harness /opt/df/harness/forts \
     && install -o dwarf -g harness -m 2750 -d /opt/df/secrets \
     && for f in stdout.log stderr.log gamelog.txt errorlog.txt; do \
          install -o dwarf -g dwarf /dev/null "/opt/df/$f"; done \
