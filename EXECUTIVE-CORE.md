@@ -1163,7 +1163,7 @@ reaches the container at all. That refusal does not depend on any fact about the
 networking, and `tsc` checks it at tier 0. The loopback test stays as the second
 layer. `/api/status` is untouched, and it is where the browser reads the lock.
 
-## 10.10 What step 11 settled
+### 10.10 What step 11 settled
 
 **The P0 spike, answered.** With a real VNC client connected and draining, and
 the screen lock held, both press mechanisms drove a live DF menu:
@@ -1242,3 +1242,132 @@ depot. The fixture fortress has none (`no caravan is on the map`), so the verb
 was only ever seen failing honestly -- which it did, naming the focus it reached
 and returning to the map. The mechanism underneath it is the same
 `gui.click_label()` proved above; the sequencing is not covered.
+
+### 10.11 What step 12 settled: a phone could not press anything
+
+The player asked for the site to be installable on a phone, with "mobile inputs
+properly sent to the game", and then said what was actually wrong: taps on the
+screen did nothing, including on controls far too big to be missing.
+
+**Two separate bugs, both in the touch path, neither of them about aim.** DF
+knew exactly where the finger was every single time -- `gps.mouse_x/mouse_y`
+reported the right cell in every failing trial. Nothing was mis-scaled and
+nothing was off by a row.
+
+**One: a press and a release in the same instant are invisible to DF.** DF reads
+the mouse button state once a frame. A person holds a mouse button for something
+like a tenth of a second, so this has never mattered in eighteen years of the
+game being played with a mouse. noVNC synthesises a tap as `_handleMouseButton`
+down immediately followed by `_handleMouseButton` up, both in the same call
+stack and the same TCP write, and x11vnc replays them through XTEST with nothing
+in between -- so DF never observes the button down at all.
+
+Measured against the `Settings` control on the title screen, with the pointer
+verified on cell 79,42 before each attempt, five attempts per hold:
+
+| hold | activated |
+|---|---|
+| 0 ms | 0/5 |
+| 5 ms | 0/5 |
+| 10 ms | 4/5 |
+| 15 ms | 5/5 |
+| 20 ms and up | 5/5 |
+
+Hover turned out to be irrelevant: 300 ms of hover followed by a zero-length
+click still did nothing, and a zero-hover click held for 80 ms worked. It is the
+hold, and only the hold. Confirmed end to end through the real page and the real
+socket: a tap did nothing, `page.mouse.click()` (which Playwright sends with a
+0 ms delay by default) did nothing, and the same pixel with `{delay: 100}`
+opened the settings screen.
+
+The fix is in `app.js`, not in noVNC: `_handleMouseButton` is wrapped so a
+release waits until its press has been on the wire for `HOLD_MS` (80 -- one
+frame at 12fps, and imperceptible to a person). Everything goes through one
+promise queue so a second tap cannot overtake the first tap's pending release
+and leave the button stuck down. Wheel buttons are exempt: noVNC sends those as
+instant pairs too, they already work, and queueing them would make a two-finger
+scroll crawl. A real mouse is untouched -- its press and release are already
+further apart than this -- so the only clicks that change are the ones that were
+being dropped.
+
+**Two: noVNC drags a second tap onto the first one.** It snaps two taps within
+50 pixels and one second of each other onto the same spot, so that a double-TAP
+arrives as a double-CLICK. The 50 is measured on the page, which is right only
+while the game is drawn at its own size. Scaled to a handset, DF's 1280x800 is
+390 px wide -- one row of the game is 3.7 page pixels, so 50 page pixels is
+about 14 rows and 20 columns. Measured: tap a cell, wait 300 ms, tap another ten
+rows away, and DF's cursor is on the *first* one. Tapping down a menu quickly
+put every click on the top entry.
+
+The fix keeps noVNC's rule and its number and only measures them in the right
+space: 50 pixels *of the game*, so a phone behaves like a screen at 1:1. A
+capture-phase listener clears `_gestureLastTapTime` when the two taps are
+genuinely far apart, which is what noVNC's own check reads. Verified in both
+directions -- taps 10 rows apart now land where aimed, and taps 2 rows apart
+still snap together, so double-click still works.
+
+**`touch-action: none` ships alongside but is not the fix.** noVNC's own page
+has it and this one dropped it by using `core/rfb.js` directly instead of
+noVNC's UI. Without it the browser may treat a touch on the game as a page
+scroll or a double-tap zoom, and on iOS a long press -- which is how you
+right-click -- raises the selection magnifier. It has to be on the canvas;
+`touch-action` does not inherit.
+
+**The PWA half, and one trap in it.** Manifest at the root, real PNG icons
+(192, 512, maskable, plus an `apple-touch-icon`), `display: standalone`,
+`orientation: landscape`, `viewport-fit=cover` with `env()` insets on the
+header. Three decisions worth the ink:
+
+- **No service worker.** Chrome's current install criteria do not ask for one,
+  and this page has a standing rule that its markup and its code redeploy
+  together -- which is why `/assets/` is served `no-cache`. A worker that cached
+  `app.js` would hand a browser new markup with its own stale code, the exact
+  bug that rule exists to prevent. The smoke test asserts there is no worker
+  registered, so adding one has to be a deliberate act with an argument
+  attached.
+- **The manifest and its icons are fetched WITHOUT the session cookie.** Not a
+  choice the page makes: a browser fetches a same-origin manifest, and every
+  icon named in it, with credentials omitted. Behind the session check those
+  requests get a 303 to `/login`, the manifest never parses, and the page is
+  simply not installable with nothing in the browser to say why. So five paths
+  answer to anyone: the manifest and the four icon files.
+- **AND AN UNAUTHENTICATED PATH THAT FORWARDS TO THE CONTAINER BOOTS THE
+  CONTAINER.** The first implementation answered those five by handing the
+  request to `env.FORTRESS.getByName(...).fetch()`, which is how every other
+  path is served. That call goes through the Durable Object, and a DO fetch
+  *starts the container* -- so anyone who found the hostname could boot a
+  fortress, and hold one awake against `sleepAfter`, by polling an icon,
+  without ever signing in. It was visible in the `wrangler dev` log before it
+  was reasoned about: each unauthenticated icon request sat for 20-100 seconds
+  trying to start DF and then 500ed. The Worker now holds the bytes itself, in
+  a generated `src/pwa-assets.ts`, and an unauthenticated request reaches the
+  DO exactly as often as it did before this feature existed, which is never.
+  The cost is two copies of five files, so `scripts/check-pwa-sync.mjs` (tier
+  0) hashes both and fails if they drift -- forget to re-run
+  `scripts/make-pwa.mjs` after changing the icon and phones would install one
+  mark while the page shows another, with everything green.
+
+  Measured against `wrangler dev`, unauthenticated, with the local container
+  deliberately unable to start: the manifest and all four icons return 200 with
+  the right content types and byte-identical bodies, in milliseconds; `/`,
+  `/assets/app.js` and `/assets/style.css` still 303 to `/login`; `/api/status`
+  and `/websockify` still 401; and `docker ps` shows no container was created.
+  That last line is the actual assertion -- the 200s only prove routing, and
+  the whole point of the change is what did *not* happen.
+- **The manifest is served from the ROOT.** A manifest's default scope is its
+  own directory, so one served from `/assets/` would scope the installed app to
+  `/assets/` and open every real page in a browser tab. `scope` is also set
+  explicitly; the two agreeing is what keeps that shut.
+
+Also: the fullscreen button now hides itself where `requestFullscreen` does not
+exist, which on an iPhone is everywhere. Installing to the home screen is what
+gives the page the whole screen there.
+
+**What is still unproven.** Everything above was measured against Chromium with
+touch emulation, not against a physical handset -- and the iOS-specific parts
+(the home-screen launch, the separate cookie jar, the selection magnifier) have
+no test at all. The hold table was measured against an idle title screen, so 80
+ms is one frame at DF's 12fps floor and not a measurement under load; a large
+fortress renders slower, and if taps start being dropped in a busy fort the
+first thing to try is a larger `HOLD_MS`. The next wall is also untouched: soft
+keyboards have no Escape and no arrows, and DF needs both.

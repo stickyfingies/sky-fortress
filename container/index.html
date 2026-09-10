@@ -1,6 +1,23 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloud Fortress</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='27'%3E%E2%98%BC%3C/text%3E%3C/svg%3E"><link rel="stylesheet" href="/assets/style.css"></head>
+<head><meta charset="utf-8">
+<!-- viewport-fit=cover so the game reaches under a notch rather than being
+     letterboxed away from it; the header pads itself back out with env() insets. -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cloud Fortress</title>
+<meta name="theme-color" content="#101713">
+<link rel="manifest" href="/manifest.webmanifest">
+<!-- iOS reads these rather than the manifest, and standalone is the only way it
+     will give a page the whole screen: there is no requestFullscreen for a div
+     on an iPhone. Installed to the home screen it also gets its own cookie jar,
+     so the first launch asks for the access key again. That is not a fault. -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Fortress">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css"></head>
 <body class="tab-fortress">
 <header>
 <span class="mark" aria-hidden="true">☼</span>

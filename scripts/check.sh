@@ -69,6 +69,9 @@ ensure_image() {
 tier0() {
     bold "Tier 0 - types (no Docker)"
     step "the Worker compiles" npx tsc --noEmit
+    # The Worker keeps its own copy of the manifest and the icons so that an
+    # unauthenticated fetch never wakes a container. Two copies drift silently.
+    step "the Worker's PWA assets match the container's" node scripts/check-pwa-sync.mjs
 }
 
 tier1() {
@@ -141,9 +144,12 @@ tier3() {
             "$IMAGE" python3 /harness.py >/dev/null; then
         missing "could not start the UI container"
     else
-        step "login, the screen, the tab split and a turn through the pane" \
+        # SMOKE_BOX is what lets the phone checks ask DF whether a tap landed.
+        # Without it they are skipped, and a tap that does nothing looks exactly
+        # like a tap that worked from the page's side.
+        step "login, the screen, the tab split, a turn, the manifest and a thumb" \
             env SMOKE_TURN=1 DIRECT_CONTAINER=1 TEST_ORIGIN=http://localhost:8099 \
-                node scripts/browser-smoke.mjs
+                SMOKE_BOX="$box" node scripts/browser-smoke.mjs
     fi
     docker rm -f "$box" >/dev/null 2>&1
 

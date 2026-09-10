@@ -78,6 +78,76 @@ async function action(path) {
   } catch(error) { fail(error.message); await update(); return false; }
 }
 
+// -- a press and its release must not arrive in the same instant -----------
+//
+// DF reads the mouse button state once a frame. A person holds a mouse button
+// for something like a tenth of a second, so nobody ever noticed -- but noVNC
+// synthesises a tap as a press and a release back to back with nothing in
+// between, and DF never sees the button down at all. Measured against a
+// control on the title screen, with the pointer verifiably on the right cell
+// every time: a 0ms or 5ms hold activated it 0 times out of 5, 10ms 4 times,
+// 15ms and above 5 times out of 5. That is the whole bug. Every tap on a phone
+// aimed perfectly and did nothing, while the same pixel under a real mouse
+// worked, because a finger cannot hold a button that noVNC is not holding.
+//
+// So hold the RELEASE back until the press has been on the wire long enough to
+// be seen. Everything goes through one queue, so a second tap cannot overtake
+// the first tap's pending release and leave the button stuck down.
+//
+// Wheel buttons are deliberately exempt: noVNC sends those as instant down/up
+// pairs as well, they already work, and queueing them would make a two-finger
+// scroll crawl. A real mouse is unaffected -- its press and release are
+// already further apart than this -- so the only thing that changes is the
+// clicks that were being dropped.
+const HOLD_MS = 80;   // one frame at 12fps, and imperceptible to a person
+const REAL_BUTTONS = 0x7;   // left, middle, right. Not the wheel.
+function holdButtons(screen) {
+  const send = screen._handleMouseButton.bind(screen);
+  let pressedAt = 0, queue = Promise.resolve();
+  screen._handleMouseButton = (x, y, down, bmask) => {
+    if (!(bmask & REAL_BUTTONS)) return send(x, y, down, bmask);
+    queue = queue.then(async () => {
+      if (down) { send(x, y, down, bmask); pressedAt = performance.now(); return; }
+      const held = performance.now() - pressedAt;
+      if (held < HOLD_MS) await new Promise(go => setTimeout(go, HOLD_MS - held));
+      send(x, y, down, bmask);
+    // A throw here would poison the chain and every later click with it.
+    }).catch(error => console.error('mouse button', error));
+  };
+}
+
+// -- and two taps in a row must not both land on the first one -------------
+//
+// noVNC snaps a second tap onto the first tap's position when the two are
+// within 50 pixels and a second of each other, so that a double-TAP arrives as
+// a double-CLICK on one spot. The 50 is measured on the page, which is right
+// only while the game is drawn at its own size. On a phone the 1280x800 screen
+// is scaled to the width of the handset, so 50 page pixels is about 20 columns
+// and 14 rows of the game -- most of a menu. Measured: tap one cell, wait
+// 300ms, tap another ten rows away, and DF's cursor is sitting on the FIRST
+// one. Tapping down a list quickly put every click on the top item.
+//
+// The fix keeps noVNC's rule and its number and only measures them in the
+// right space: 50 pixels OF THE GAME, so a phone behaves like a screen at 1:1.
+// Clearing the timestamp is how the decision is expressed, because that is what
+// noVNC's own check reads. This runs in the capture phase on the container, so
+// it lands before the canvas's own handler however the event was dispatched.
+const SNAP_PX = 50;   // noVNC's threshold, in the game's pixels rather than the page's
+function unsnapTaps(screen, root) {
+  root.addEventListener('gesturestart', event => {
+    const {type, clientX, clientY} = event.detail;
+    if (type !== 'onetap' && type !== 'twotap' && type !== 'threetap') return;
+    const first = screen._gestureFirstDoubleTapEv;
+    const canvas = screen._canvas;
+    if (!first || !canvas) return;
+    const shown = canvas.getBoundingClientRect().width;
+    const scale = shown > 0 ? canvas.width / shown : 1;
+    const apart = Math.hypot(first.detail.clientX - clientX,
+                             first.detail.clientY - clientY) * scale;
+    if (apart > SNAP_PX) screen._gestureLastTapTime = null;
+  }, true);
+}
+
 function connect() {
   if (rfb) rfb.disconnect();
   overlay(attempts ? 'Reconnecting…' : 'Connecting to your fortress…');
@@ -96,6 +166,8 @@ function connect() {
   // DF's window is a fixed 1280x800, so scaling to fit leaves bars; match them
   // to the page so the game reads as edge to edge rather than boxed in.
   screen.background = '#060a07';
+  holdButtons(screen);
+  unsnapTaps(screen, $('screen'));
   screen.addEventListener('connect', () => {
     attempts = 0; $('overlay').hidden = true; screen.focus();
     // A tab that opens mid-sequence has to arrive already locked out; without
@@ -320,5 +392,10 @@ $('tab-agent').onclick = () => show('agent');
 $('save').onclick = async () => { $('save').disabled = true; await action('/api/save'); };
 $('retry').onclick = () => action('/api/backup');
 $('resume').onclick = () => { attempts = 0; autoStart = true; tick(); };
+// An iPhone has no requestFullscreen for anything but a video, so on iOS this
+// button can only ever produce an error banner. Installing the page to the home
+// screen is what gives it the whole screen there, which is what the manifest is
+// for. Hide the button rather than leave a control that cannot work.
+if (!$('screen').requestFullscreen) $('fullscreen').hidden = true;
 $('fullscreen').onclick = () => $('screen').requestFullscreen().catch(error => fail(error.message));
 await tick();

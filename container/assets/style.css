@@ -1,8 +1,13 @@
 :root{color-scheme:dark;font-family:ui-sans-serif,system-ui,sans-serif;background:#060a07;color:#e7e5d6}
 *{box-sizing:border-box}
 /* Full viewport, no page scroll: every pixel the chrome does not take is game. */
-body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
-header{flex:0 0 auto;display:flex;align-items:center;gap:12px;height:38px;padding:0 12px;background:#101713;border-bottom:1px solid #2c3930;font-size:13px}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none}
+/* The header pays for viewport-fit=cover: with the page drawn edge to edge, a
+   phone held in landscape puts its notch and its home indicator over the ends
+   of this bar. The insets are 0 everywhere else, so this costs nothing on a
+   desktop. */
+header{flex:0 0 auto;display:flex;align-items:center;gap:12px;height:38px;background:#101713;border-bottom:1px solid #2c3930;font-size:13px;
+  padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
 .mark{color:#c9a869;font-size:15px}
 #phase{font-weight:500;white-space:nowrap}
 #backup{flex:1;min-width:0;color:#8c9b89;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -21,7 +26,16 @@ button:disabled{opacity:.35;cursor:default}
    sockets, so tearing the connection down on a tab switch would drop viewers
    to zero and start the park countdown with the player sitting right there. */
 main{flex:1;min-height:0;position:relative}
-#screen{position:absolute;inset:0;background:#060a07}
+/* touch-action is not the tap fix (that is in app.js), but without it the
+   browser treats a touch on the game as a possible page scroll or double-tap
+   zoom: it can cancel the sequence noVNC's gesture handler is tracking, and on
+   iOS a long press -- which is how you right-click -- raises the selection
+   magnifier instead. noVNC's own page ships the same rule; this one dropped it
+   by using core/rfb.js directly instead of noVNC's UI. It has to be on the
+   canvas, which is what the finger actually lands on; touch-action does not
+   inherit. */
+#screen{position:absolute;inset:0;background:#060a07;touch-action:none}
+#screen canvas{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 body.tab-agent #screen{visibility:hidden}
 #agent{position:absolute;inset:0;z-index:5;overflow-y:auto;background:#0a0f0b;padding:16px;display:flex;flex-direction:column;gap:14px}
 #tabs{display:flex;gap:2px}

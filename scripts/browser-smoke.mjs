@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const origin = process.env.TEST_ORIGIN || 'http://localhost:8787';
 // A printed FAIL that exits 0 is the silent failure this repo exists to avoid.
 let failed = false;
@@ -129,6 +130,165 @@ try {
   console.log('Status polls in 18s with the screen connected:', polls);
   if (polls < 1) bad('the page stopped asking for status once the screen connected');
   console.log('Browser stream connected; screenshot: /tmp/fortress-browser.png');
+
+  // A PHONE, AND WHETHER A THUMB CAN ACTUALLY PLAY.
+  //
+  // Needs a container to look inside: the only honest witness for "the tap
+  // landed" is DF's own idea of what screen it is on and where its cursor is,
+  // which is the same standard step 11 held the agent's presses to. SMOKE_BOX
+  // names it; without one this section is skipped, because against a deployed
+  // service there is nothing to ask.
+  await installable(page);
+  if (process.env.SMOKE_BOX) await playWithAThumb(process.env.SMOKE_BOX);
 } finally { await browser.close(); }
+
+// WHAT MAKES IT AN APP ON A PHONE RATHER THAN A TAB.
+//
+// All of it is declaration, which is exactly why it is worth checking: a
+// manifest with a typo in it does not throw, it simply means no install
+// prompt ever appears and nobody can tell you why.
+async function installable(page) {
+  const href = await page.locator('link[rel=manifest]').getAttribute('href');
+  console.log('Manifest link:', href);
+  if (href !== '/manifest.webmanifest') {
+    // Scope defaults to the manifest's own directory, so one served from
+    // /assets/ would scope the installed app to /assets/ and open every real
+    // page in a browser tab instead.
+    bad(`the manifest is not served from the root (${href})`);
+    return;
+  }
+  const manifest = await page.evaluate(async () => {
+    const response = await fetch('/manifest.webmanifest');
+    return {type: response.headers.get('content-type'), body: await response.json()};
+  });
+  console.log('Manifest:', manifest.type, JSON.stringify(manifest.body).slice(0, 90) + '…');
+  for (const [field, want] of [['start_url','/'], ['scope','/'], ['display','standalone'],
+                               ['orientation','landscape']]) {
+    if (manifest.body[field] !== want) bad(`manifest ${field} is ${manifest.body[field]}, not ${want}`);
+  }
+  if (!manifest.body.name || !manifest.body.short_name) bad('the manifest has no name');
+  // Chrome wants a 192 and a 512, and every one of them has to actually load:
+  // an icon that 404s takes the install prompt with it.
+  const sizes = (manifest.body.icons ?? []).map(icon => icon.sizes);
+  for (const want of ['192x192', '512x512']) {
+    if (!sizes.includes(want)) bad(`the manifest declares no ${want} icon`);
+  }
+  if (!(manifest.body.icons ?? []).some(icon => icon.purpose === 'maskable')) {
+    bad('no maskable icon, so a launcher will letterbox it');
+  }
+  const loaded = await page.evaluate(async icons => Promise.all(icons.map(icon =>
+    new Promise(done => {
+      const image = new Image();
+      image.onload = () => done(`${icon.src} ${image.naturalWidth}x${image.naturalHeight}`);
+      image.onerror = () => done(`${icon.src} FAILED`);
+      image.src = icon.src;
+    }))), manifest.body.icons);
+  console.log('Icons:', loaded.join(', '));
+  for (const line of loaded) if (line.includes('FAILED')) bad(`an icon in the manifest does not load: ${line}`);
+  const apple = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
+  console.log('apple-touch-icon:', apple);
+  if (!apple) bad('no apple-touch-icon, so an iPhone home screen gets a screenshot of the page');
+
+  // AND DELIBERATELY NO SERVICE WORKER.
+  //
+  // Chrome's install criteria no longer ask for one, and this page has a
+  // standing rule that its markup and its code redeploy together -- which is
+  // why /assets/ is served `no-cache`. A worker that cached app.js would hand
+  // a browser new markup with its own stale code, which is the exact bug that
+  // rule exists to prevent. If one is ever added it must cache nothing, and
+  // this check is what will make someone say so out loud.
+  const workers = await page.evaluate(() =>
+    navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(r => r.length) : 0);
+  console.log('Service workers registered:', workers);
+  if (workers > 0) bad('a service worker is registered; it can serve stale code after a redeploy');
+}
+
+async function playWithAThumb(box) {
+  const dfhack = argument => execFileSync('docker', ['exec', box, 'sh', '-c',
+      `cd /opt/df && ./dfhack-run ${argument} 2>&1`], {encoding:'utf8'})
+    .replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+    .filter(line => !/_S_create_c_locale/.test(line)).join('\n').trim();
+  const focus = () => dfhack(`lua 'print(reqscript("dfkit/gui").focus())'`);
+  const dfMouse = () => dfhack(`lua 'print(df.global.gps.mouse_x .. "," .. df.global.gps.mouse_y)'`);
+  const toTitle = () => {
+    for (let tries = 0; tries < 4; tries++) {
+      if (focus() === 'title/Default') return true;
+      dfhack('dfkit/toplevel');
+      execFileSync('sleep', ['0.5']);
+    }
+    return false;
+  };
+  if (!toTitle()) { bad('could not get DF back to the title screen to test touch'); return; }
+
+  const phone = await browser.newContext({viewport:{width:390,height:844},
+    hasTouch:true, isMobile:true, deviceScaleFactor:3});
+  const page = await phone.newPage();
+  try {
+    await page.goto(origin);
+    if (!process.env.DIRECT_CONTAINER) {
+      const token = (await readFile('.dev.vars','utf8')).trim().split('=')[1];
+      await page.locator('#token').fill(token);
+      await page.getByRole('button',{name:'Enter fortress'}).click();
+    }
+    await page.waitForSelector('#overlay', {state:'hidden', timeout:180000});
+    await page.waitForTimeout(3000);
+    const canvas = await page.locator('#screen canvas').boundingBox();
+    // DF draws a 160x66 grid, so a cell's middle is a fraction of the canvas.
+    const at = (cx, cy) => ({x: canvas.x + canvas.width * (cx + 0.5) / 160,
+                             y: canvas.y + canvas.height * (cy + 0.5) / 66});
+    console.log(`Phone: canvas ${Math.round(canvas.width)}x${Math.round(canvas.height)},`
+      + ` one DF row = ${(canvas.height/66).toFixed(2)}px`);
+
+    // ONE: A TAP HAS TO ARRIVE AS A CLICK.
+    //
+    // DF reads the mouse button once a frame and noVNC synthesises a tap as a
+    // press and a release with nothing between them, so before app.js held the
+    // release back, every tap on a phone aimed perfectly and did nothing --
+    // 0 out of 5 at a 0ms hold against 5 out of 5 at 15ms. There is no way to
+    // see this from the page: the click is sent, the cursor moves, and the game
+    // simply does not act. Only DF can say.
+    const settings = at(79, 42);
+    await page.touchscreen.tap(settings.x, settings.y);
+    await page.waitForTimeout(1800);
+    const landed = focus();
+    console.log('Phone: tapped Settings ->', landed, 'cursor', dfMouse());
+    if (landed !== 'title/Settings') bad(`a tap did not activate a control (focus ${landed})`);
+    toTitle();
+
+    // TWO: TWO TAPS IN A ROW HAVE TO GO WHERE THEY WERE AIMED.
+    //
+    // noVNC pulls a second tap onto the first tap's spot when they are within
+    // 50 page pixels and a second of each other, so a double-tap reads as a
+    // double-click. Scaled to a handset those 50 pixels are ~14 rows of the
+    // game, so tapping down a menu put every click on the top entry.
+    const first = at(8, 10), second = at(8, 20);
+    await page.touchscreen.tap(first.x, first.y);
+    await page.waitForTimeout(300);
+    await page.touchscreen.tap(second.x, second.y);
+    await page.waitForTimeout(900);
+    const where = dfMouse();
+    console.log('Phone: tapped 8,10 then 8,20 300ms later -> cursor', where);
+    if (where !== '8,20') bad(`the second tap was dragged back to the first (cursor ${where})`);
+
+    // AND THE SNAP STILL DOES ITS JOB: a real double-tap is two taps on one
+    // spot, and both must still land on the same pixel.
+    toTitle();
+    const near = at(8, 12);
+    await page.touchscreen.tap(first.x, first.y);
+    await page.waitForTimeout(300);
+    await page.touchscreen.tap(near.x, near.y);
+    await page.waitForTimeout(900);
+    const together = dfMouse();
+    console.log('Phone: a genuine double-tap still lands twice on one spot ->', together);
+    if (together !== '8,10') bad(`double-tap no longer snaps to one spot (cursor ${together})`);
+
+    // The game must not be something the page can scroll away under a thumb.
+    const touchAction = await page.evaluate(() =>
+      getComputedStyle(document.querySelector('#screen canvas')).touchAction);
+    console.log('Phone: touch-action on the game is', touchAction);
+    if (touchAction !== 'none') bad('the browser can still treat a touch on the game as a page gesture');
+    toTitle();
+  } finally { await phone.close(); }
+}
 if (failed) process.exitCode = 1;
 console.log(failed ? 'SMOKE FAILED' : 'SMOKE PASSED');

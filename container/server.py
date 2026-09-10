@@ -719,6 +719,20 @@ async def home(request):
     return web.FileResponse('/app/index.html', headers={'Cache-Control': 'no-store'})
 
 
+async def manifest(request):
+    """What makes the page installable on a phone.
+
+    Served from the ROOT rather than out of /assets/, because a manifest's
+    default scope is its own directory: at /assets/manifest.webmanifest the
+    installed app would be scoped to /assets/ and every real page would open
+    in a browser tab instead. `scope` is set explicitly as well, but the two
+    agreeing is what keeps that trap shut.
+    """
+    return web.FileResponse('/app/assets/manifest.webmanifest',
+                            headers={'Content-Type': 'application/manifest+json',
+                                     'Cache-Control': 'no-cache'})
+
+
 def place_api_key():
     """Move OPENROUTER_API_KEY out of this process's environment and into a
     file the agent's user can read. Returns whether a key was found.
@@ -803,7 +817,8 @@ async def launch(app):
 
 app = web.Application(client_max_size=4096)
 app.cleanup_ctx.append(launch)
-app.add_routes([web.get('/', home), web.get('/api/status', status),
+app.add_routes([web.get('/', home), web.get('/manifest.webmanifest', manifest),
+                web.get('/api/status', status),
                 web.post('/api/start', start), web.post('/api/backup', retry_backup),
                 web.post('/api/save', save_game), web.post('/api/turn', start_turn),
                 web.get('/api/turns', list_turns),
