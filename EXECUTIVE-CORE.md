@@ -280,7 +280,8 @@ Disposition: **port** as-is · **adapt** · **leave** at /opt · **defer**.
 
 | component | lines | disp. | note |
 |---|---|---|---|
-| `embarkstep.lua` `loadstep.lua` `savestate.lua` | 274 | leave | Sky Fortress owns save/restore |
+| `loadstep.lua` | 71 | **port** | *Corrected.* Not multi-fort lifecycle — it is the only unattended path from title screen to loaded save, which §9 needs to test anything at all. Uses `g.click`, which writes `gps.mouse_*` directly, so it does **not** depend on the step-0 `xdotool` spike |
+| `embarkstep.lua` `savestate.lua` | 203 | leave | Sky Fortress owns save/restore |
 | `newfort` | 140 | leave | one game per DO |
 | `dfk save/load/saves/embark/fort` | — | leave | superseded by `saves.py` + R2 |
 | `headless-save.lua` | n | leave | `dfhack.py` already does this, with verification |
@@ -535,3 +536,78 @@ without prose and without carrying a rotting context.
 **Decided:** lifecycle symmetry in full; *new session with carry-forward* is the
 default; resume is offered, not obvious. The session directory is archived either
 way — a resume option backed by ephemeral disk is worse than no resume option.
+
+---
+
+## 9. Step -1: developing and testing this locally
+
+Scoped last, sequenced first. Everything above is unverifiable without it.
+
+### 9.1 The gap that blocks all of it
+
+The README states it plainly: *"DF has no headless world generation or embark, so
+no automated test here loads an actual fortress."* `test_integration.py` runs
+against a real DF and stub R2 — with **no fortress loaded**. That is sufficient
+for the save/backup paths it was written for, because those work at the title
+screen.
+
+It is useless for the executive core. `status`, `look`, `dwarves`, `events`,
+`dig`, `build`, `stuck`, `audit` all require a loaded map; against the title
+screen every one returns "no fortress loaded" and a green test suite would prove
+nothing. **Every verb in this port is currently untestable in this repo.**
+
+### 9.2 Restore a fixture; do not generate one
+
+The instinct is to automate worldgen and embark. Do not: embark placement is the
+one step `/opt` never finished (JOURNAL 41), it needs a real cursor, and it takes
+minutes per run. Wrong tool for a test loop.
+
+The container already restores a save on startup. So the fixture *is* a snapshot,
+and the rig is the path that already exists:
+
+1. **Take a real save.** `/opt` has several; `saveink` is 5.7 MB, DF 53.16 /
+   DFHack 53.16-r1.1 — the same versions this image pins, so it is portable as-is.
+2. **Do not commit it to git.** Keep it in R2 beside the real snapshots under a
+   fixture key, or bind-mount it for local runs. A 5.7 MB binary in the repo is
+   a version-locked liability the moment the Dockerfile bumps DF.
+3. **Restore, then load.** Restoring puts files on disk; DF still boots to the
+   title screen. `loadstep.lua` is what clicks through it unattended — hence the
+   correction in §3. It clicks via `g.click`, which writes `gps.mouse_*` itself,
+   so this works whether or not the step-0 spike succeeds.
+4. **Assert the fortress is up before running anything.** `dfhack.probe()`
+   already reports `map` and `fort`. A verb suite that runs against the title
+   screen must fail loudly, not report zeroes.
+
+### 9.3 Use the harness that already works
+
+`npm run dev` is not the loop: the README records that Wrangler's local outbound
+proxy timed out on this machine, and that `scripts/local-container.py` — a stub
+R2 in a plain Docker run — was used instead. That harness is the right place to
+grow steps 1-4. Extend it to serve the fixture and to do the restore-and-load
+above; leave the Wrangler path for the Worker-level work in step 7.
+
+`/opt` solves the same problem with a whole second DF instance
+(`dwarf-fortress-test-start`, port 5001, its own `$HOME` and X display). The
+container equivalent is just a second container, which is strictly easier — one
+of the few places this port simplifies rather than complicates.
+
+### 9.4 What the tiers look like
+
+- **Tier 0 — invariants.** Root owns the DFHack tree; scratch is search-last;
+  `state/` and the pinned session dir are inside the archive. These are the ones
+  that have already failed at `/opt`, and they are cheap: file ownership and a
+  path check.
+- **Tier 1 — verbs against a loaded fixture.** `status`, `look`, `dwarves`,
+  `events`, `where` return real values. This is the tier that does not exist today.
+- **Tier 2 — round trip.** Restore → load → designate → advance → verify the
+  change in the structs → back up → restore again → the change is still there.
+  This is what proves §2.2, and it is the single most valuable test in the plan.
+- **Tier 3 — turn and park.** A turn holds off `park()` (§7.1); a killed turn
+  leaves an `=== exit N ===` marker; two concurrent turn requests produce one turn.
+
+### 9.5 Browser smoke needs the fixture too
+
+`browser-smoke.mjs` currently carries the warning *"Do not run this against a game
+someone is playing."* With a fixture and a disposable container that warning goes
+away, and it can grow the tab assertions from §7.2 — which it needs anyway, since
+a hidden canvas would otherwise pass its ≥95% viewport check.
