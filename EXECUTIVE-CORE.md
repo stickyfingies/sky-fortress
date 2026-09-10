@@ -90,7 +90,14 @@ pause is a visible interruption and should be announced in the UI, not silent.
 
 ## 2. Architectural deltas
 
-### 2.1 The lifecycle collapses, and that is a large scope cut
+### 2.1 The lifecycle collapses, and that is a large scope cut — **premise amended by §11, 10 Sep 2026**
+
+> **The premise below is wrong.** "One game per container" was never true of the
+> deployed system: the snapshot already carries every save on disk, and the
+> player already picks which one loads, through DF's own title screen. §11
+> scopes the correction. What survives here is the *reasoning* — `embark`,
+> `newfort` and worldgen still do not port, for the reasons given — and the
+> `fortpath()` sentence at the end is reversed.
 
 `/opt` grew a whole multi-fortress lifecycle: `/opt/forts/.active` as the single
 record of which fort is live, named saves, `dfk load` restarting DF because
@@ -1475,3 +1482,269 @@ ms is one frame at DF's 12fps floor and not a measurement under load; a large
 fortress renders slower, and if taps start being dropped in a busy fort the
 first thing to try is a larger `HOLD_MS`. The next wall is also untouched: soft
 keyboards have no Escape and no arrows, and DF needs both.
+
+---
+
+## 11. Several fortresses in one container
+
+**Scoping, 10 Sep 2026.** §2.1 cut the entire multi-fortress lifecycle on the
+premise that Sky Fortress hosts *one game per container*. The premise is wrong,
+and it was wrong on the day it was written. The real shape is `/opt`'s: **one
+*active* fortress per container, several on disk, and agent state that belongs
+to a save rather than to the container.** This section scopes the correction.
+
+§2.1 is left in place and marked amended rather than deleted — the reasoning it
+records is still the reason `embark` and `newfort` do not port, and only the
+premise underneath it changed.
+
+### 11.1 The premise was already half-false on disk
+
+Two facts in the shipped code, neither of them a plan:
+
+**Every save on disk already rides in every snapshot.** `saves.SAVE_DIRS`
+archives `userdata/Bay 12 Games/Dwarf Fortress/save` — the whole tree, not one
+folder. A second fortress needs no storage work at all; it is backed up and
+restored today, correctly, by code that was never told it might exist.
+
+**Nothing in the production path loads a fortress.** `Game.start()` runs
+`./dwarfort` and that is the end of it; DF comes up on the title screen.
+`dfkit/loadstep` — the one unattended path through that screen — is called by
+`test_fortress.py` and `test_live.py` and by nothing else. So in the deployed
+system the *player* already chooses which fortress is loaded, by clicking
+DF's own "Continue Active Game" over VNC.
+
+Multi-fortress is therefore not a feature to add. It is a property the
+deployment already has, which the harness's state layer does not model.
+
+### 11.2 What happens today when the player loads a second fortress
+
+The gate holds, and that is the good news. `util.check_site()` binds
+`harness/site` to the loaded game's `(id1, id2, site)` the first time it sees
+one, and refuses afterwards on any mismatch:
+
+> `DFKIT-ERROR: wrong fortress loaded. The harness state describes "%s", but the
+> game has "%s" loaded. Acting now would read one fortress and write its state
+> into the other's files.`
+
+16 of the 29 `dfkit` Lua scripts route through `require_fort()` (`util.lua`
+defines it and `sitecheck.lua` only mentions it). On the bash side exactly two
+verbs call `require_site` for themselves — `dfk run` and `dfk pending` — and
+`dfk run` gates *before* it calls `jobwatch`, deliberately, so the job feed
+cannot be written into the wrong fortress by a verb that fails a step later.
+
+So nothing silently writes A's *state* into B. Five things are still wrong:
+
+1. **It is unrecoverable.** There is no rebind verb. Once the binding and the
+   loaded game disagree, the entire executive core refuses until someone edits
+   `harness/site` by hand — and the only principal in the container who can is
+   the agent, via `bash`, which is precisely the actor the gate exists to stop.
+2. **A turn is admitted anyway.** `start_turn` checks the phase and the turn
+   counter and nothing else. The turn spawns, spends a model call, hits
+   `DFKIT-ERROR` on its first verb, and lands in the sessions tab as a harness
+   failure. The player is told nothing about the actual cause, which is that
+   they loaded a different fortress.
+3. **The UI cannot name the fortress.** `Game.status()` reports `phase`,
+   `viewers`, `turns`, `timeOwner`. `dfhack.probe()` carries `fort` as a
+   *boolean*. Nothing anywhere reports *which* fortress, so the disagreement is
+   invisible until a verb refuses.
+4. **Half the gating is by arrangement rather than by construction.** `jobwatch`
+   writes `state/jobfeed.txt` and `state/jobsnap.txt` and calls no gate itself;
+   `dfk run` covers it, `dfk raw dfkit/jobwatch` does not, and the agent has
+   `dfk raw`. The whole quickfort surface is the same shape: `dig`, `build` and
+   `chop` reach `quickfort run` ungated, and are protected only because each
+   first reads the anchor or finds a spot through a Lua verb that *is* gated.
+   This is /opt's I2 — *no state is written before the gate* — satisfied by
+   call-order rather than by code.
+5. **`dfk apply`/`undo` with explicit coordinates is not protected at all.**
+   `cmd_apply` calls the gated `dfkit/where` only when no position is given, so
+   `dfk apply <blueprint> 10,20,30` runs `quickfort` against whatever fortress
+   happens to be loaded, with no binding check anywhere in the path. Unlike the
+   four above, this one changes the *world* rather than the harness's files, and
+   it is live today.
+
+### 11.3 Quit to title: DF has the path, and "not possible" was about us
+
+`LIFECYCLE.md` records C4 — quit to title — as **not possible**, and that has
+been carried forward as a fact about the game. It is a fact about the *harness*:
+DF ignores interface keys fed through `dfhack-run` in fortress mode, so there
+was no menu the agent could drive, and `dfk load` restarts DF for that reason.
+
+DF's own binary says otherwise for a person at the keyboard:
+
+```
+Save and continue playing
+Save and return to title menu
+Abandon the fortress to ruin
+Retire the fortress
+Retire at this location
+```
+
+and `df.viewscreen_game_cleanerst` exists in 53.16 to tear a loaded world back
+down. The strings and the viewscreen are evidence that DF has the path; they are
+not evidence that a player over VNC can walk it, because nobody has. Two
+questions, both open, and settling them is step 1:
+
+**Can a person switch fortresses without a restart?** Probably — this is DF's
+own menu and the container's DF is an ordinary DF — but "probably" is how §2.1
+came to rest on a premise nobody checked. Walk it: Esc, save and return to
+title, Continue, pick the other save.
+
+**Can the harness drive that menu?**
+The screen path writes `gps.mouse_x/y` directly and feeds a click — the same
+mechanism `loadstep` uses successfully on the title screen — so there is reason
+to think it reaches an in-fortress menu too, but "fed keys are ignored" was true
+enough to shape a whole design and nobody has tested the click path against this
+menu. Do not write a `dfk load` until both are settled either way.
+
+### 11.4 The design: observe the switch, never perform it
+
+At `/opt`, `.active` is a file the harness **writes**, because `dfk load` was
+the only thing that could load anything. Here the player has the title screen,
+so `.active` must be something the harness **reads off the running game**. That
+inverts the whole mechanism, and most of what §2.1 cut stays cut:
+
+- **Identity is already computed.** `util.site_identity()` returns
+  `(id1, id2, site, name, world)` from the loaded game. That tuple is the key,
+  and it is read from the game rather than from a file that could disagree with
+  it. There *is* still a file — see §11.5 — but its semantics are reversed from
+  `/opt`'s: it is written from what was observed, for the length of one turn,
+  and is never read to decide what to load.
+- **The agent never switches fortress.** Not a policy, a consequence: switching
+  is a screen-path act against a screen the player owns, and it would silently
+  change what every subsequent verb in the turn is talking about.
+- **A fortress picker in the UI, if wanted at all, is a screen-path verb** under
+  the existing lock, driving whichever of §11.3's two paths turns out to work.
+  It is not required for multi-fortress to be correct; it is convenience for a
+  player who would otherwise use DF's own menu.
+
+`fortpath()` un-degenerates back into a resolver, and the layout mirrors
+`/opt`'s minus the narrative files, which stay out per the scope constraint:
+
+```
+harness/
+  forts/<key>/site           the binding, as today, one per fortress
+  forts/<key>/state/         anchor, jobfeed, jobsnap, cursors
+  forts/<key>/turns/         turn records and logs
+  forts/<key>/sessions/      pi transcripts
+  forts/<key>/scratch/       per-session script scratch
+  forts/<key>/retired        marker; records kept, never deleted (C6)
+```
+
+No `chronicle.md`, `narrative.md` or `playbook.md`. **`<key>` should be derived
+from identity, not from a name the player types** — a typed name is a second
+record of which fortress this is, and §11.2 is a section about two records
+disagreeing. Whether the UI later shows a friendlier label on top of the key is
+open, and worth deciding rather than defaulting.
+
+### 11.5 The turn must pin its fortress for its whole life
+
+This is the one genuinely new hazard, and it is created by the fix rather than
+by the bug. Today, a player who switches fortresses mid-turn breaks the turn
+loudly: the binding mismatches and every verb refuses. With a per-fortress
+resolver, the same switch makes `fortpath()` quietly start resolving into B's
+directory halfway through a turn that has been reading and writing A's — which
+is worse than what it replaces, and is exactly the failure mode this section
+exists to close.
+
+So the active fortress is sampled **once**, at `turn_started()`, and pinned for
+the turn's lifetime; the resolvers honour the pin; and `check_site()` compares
+the loaded game against *the pin* rather than against whatever is on disk. A
+switch mid-turn then fails the way it does today — loudly, at the next verb,
+naming both fortresses — instead of silently splitting a turn's work across two.
+
+**The pin cannot be an environment variable, and this is the detail to get right
+first.** `util.lua`'s `fortpath()` runs *inside the DF process*, so its
+`os.getenv` reads DF's environment, not the turn's — the same fact LIFECYCLE.md
+records about `DFK_FORTS` at /opt. Handing the turn a variable therefore moves
+the bash resolver and leaves the Lua one pointing somewhere else, which is worse
+than either being wrong consistently. So the pin is a **file**: `server.py`
+writes `harness/.pin` at `turn_started()` from the identity it observed, removes
+it at `turn_finished()`, and both resolvers plus `check_site()` read it. Three
+consequences worth writing down before anyone starts:
+
+- `dfhack.probe()` must return `id1/id2/site/name`, not today's `fort` boolean.
+  The server cannot write a pin it has no way to observe, and §11.2's third
+  problem — the UI cannot name the fortress — is closed by the same change.
+- The bash side still wants `DFK_HARNESS`/`PLAY_FORT` for tests, and those cross
+  `sudo -u agent` in `play`. That means the sudoers `env_keep` in the Dockerfile,
+  not `--preserve-env` — for the reason already recorded in `play`: preserving on
+  the command line needs the `SETENV` tag, which would let the caller put *any*
+  variable into the agent's environment.
+- With no pin present — a verb run by hand, a test, a player-driven session with
+  no turn in flight — the resolver falls back to the loaded game's own identity.
+  That is the correct answer outside a turn and the dangerous one inside it,
+  which is the whole reason the pin exists.
+
+### 11.6 What has to change
+
+1. **Three resolvers, one decision.** `fortpath()` in `dfkit/dfk`, `fortpath()`
+   in `util.lua`, and `HARNESS` in `dfkit/play`. They already agree via
+   `DFK_HARNESS`; they must go on agreeing via the pin.
+2. **`server.py`.** `HARNESS`/`TURNS` become functions of the active fortress.
+   `sweep_turns()` at boot must sweep *every* fortress's directory, not one —
+   a container that died under a turn on A and comes back to B leaves A's record
+   saying "running" for ever. `status()` carries identity. `start_turn()` gains
+   the §11.2 gate, and refuses **two** conditions rather than one: the loaded
+   fortress is not the bound one (name both), and *no fortress is loaded at all*
+   — DF sitting on the title screen. §8 already settled that no session may begin
+   before a fortress is loaded; the check is not in `turn_started()` today, which
+   checks the phase and the turn count and nothing else.
+3. **The sessions tab and the carry-forward.** `list_turns`, `turn_log` and
+   `play`'s `CARRY` block all read `TURNS`; all three follow the pin, or a turn
+   on B is briefed on A's last three turns.
+4. **Pruning becomes per-fortress.** `KEEP_TURNS = 20` and `play`'s
+   last-20-sessions sweep are global today. Left global, a busy fortress
+   evicts a quiet one's history.
+5. **Migration, and it is easier than it looks.** The deployed fortress has a
+   flat `harness/{site,state,turns,sessions}`. The key does not need a loaded
+   game to derive: `harness/site` already holds `id1/id2/site/name`, written by
+   `check_site()` the first time it saw the fortress. So the move happens at
+   restore, from that file, with no loaded game and no half-migrated state in a
+   running server. `LAYOUT` is not bumped, for §2.2's reason: nothing moved from
+   DF's point of view; a path was added under ours. One case to *report* rather
+   than guess at — `harness/state/` present with no `harness/site` beside it,
+   which is only reachable by running an ungated writer directly. Do not invent
+   a key for it; say it is there and unattributable.
+6. **`dfk help` is lying today, and the fix is an instrument.** It advertises
+   `fort`, `forts`, `newfort`, `save`, `saves`, `embark`, `load`, `doctor`,
+   `chronicle`, `said`, `playbook`, `wiki` and `test`; the `case` dispatches none
+   of them and falls through to `unknown verb`. AGENT.md tells the agent "Full
+   list `dfk help`", so this is the harness lying to the model about its own
+   surface, once per turn, and the list above should not be trusted either — it
+   was read by eye. Extract every `dfk <verb>` from the heredoc, diff it against
+   the `case` labels, and make *that* a tier-0 check; then the list is generated
+   and stays true as the surface changes. Step 0, whatever else is decided here.
+
+### 11.7 What does not change, and why say so
+
+The Worker, the single DO named `private-fortress`, `max_instances: 1`, R2
+keying by `ctx.containerId`, the snapshot format and `LAYOUT`, `regroup_harness()`
+(already recursive), the screen lock, the pause protocol, and the one-turn-at-a-
+time rule. One DF process means one active fortress means the turn lock is
+already the right shape: there is no such thing as two concurrent turns on two
+fortresses, and nothing here should invent one.
+
+Park is also untouched **if** switching stays player-driven through DF's own
+menu, because DF never exits. If §11.3 lands on the restart path instead, a
+switch needs `park()`'s `parking`-flag pattern so `watch()` does not report the
+deliberate kill as a crash, plus a `switching` phase that is neither stoppable
+nor holding unsaved work.
+
+### 11.8 Costs, and the questions worth deciding early
+
+- **The snapshot is monolithic and re-uploads everything on every park.** The
+  test fixture is 12 MB compressed for a small fortress; a real one is larger,
+  and N fortresses multiply it, on every park and every post-turn save. Nothing
+  breaks — R2 chunks at 16 MiB — but the bill and the park latency both scale
+  with fortresses the player is not playing. Per-fortress snapshot keys with a
+  manifest-of-manifests is the fix if it matters; measure before building it.
+- **§2.2's unbounded `jobfeed.txt` multiplies.** 870 KB on the live `/opt`
+  fortress today, append-only, with consumers holding byte offsets into it, and
+  now one per fortress in a backup path.
+- **Naming and renaming.** §11.4 recommends a derived key; a player-visible
+  label on top of it is unresolved.
+- **What retirement means here.** `/opt` made it a harness state (C6), never a
+  DF action. DF's own menu offers "Retire the fortress" and "Abandon the
+  fortress to ruin", which are real and irreversible. If a player abandons
+  through DF, the harness finds out the way it finds out everything else — by
+  looking — and the records must survive it.
