@@ -392,6 +392,55 @@ $('tab-agent').onclick = () => show('agent');
 $('save').onclick = async () => { $('save').disabled = true; await action('/api/save'); };
 $('retry').onclick = () => action('/api/backup');
 $('resume').onclick = () => { attempts = 0; autoStart = true; tick(); };
+// ---- TEMPORARY: A GEOMETRY PROBE FOR ONE BUG, TO BE DELETED --------------
+//
+// The player reports on an installed copy that the header is there until the
+// game connects and then is not. It does not reproduce in an emulated phone at
+// any viewport, standalone or not, and neither of the two mechanisms that could
+// hide a header without moving its box -- a fullscreen top layer, and focus()
+// scrolling the page -- is doing it. So the page says what it can see, on the
+// device that has the fault, over the game where it stays readable. Everything
+// here is read-only and local; nothing is sent anywhere.
+(() => {
+  const probe = document.createElement('p');
+  probe.id = 'probe';
+  $('screen').append(probe);
+  const insets = document.createElement('div');
+  insets.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;'
+    + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) '
+    + 'env(safe-area-inset-bottom) env(safe-area-inset-left)';
+  document.body.append(insets);
+  const mode = () => ['fullscreen','standalone','minimal-ui','browser']
+    .find(m => matchMedia(`(display-mode: ${m})`).matches) ?? '?';
+  const say = () => {
+    const header = document.querySelector('header').getBoundingClientRect();
+    const tab = $('tab-agent').getBoundingClientRect();
+    const hit = document.elementFromPoint(tab.left + tab.width / 2, tab.top + tab.height / 2);
+    const canvas = document.querySelector('#screen canvas');
+    const pad = getComputedStyle(insets);
+    const r = box => `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`;
+    probe.textContent = [
+      `win ${innerWidth}x${innerHeight} dm=${mode()}`,
+      `vv ${Math.round(visualViewport.width)}x${Math.round(visualViewport.height)}`
+        + `@${Math.round(visualViewport.offsetTop)} sc=${Math.round(visualViewport.scale * 100)}%`,
+      `body ${document.body.scrollHeight} scrollY ${Math.round(scrollY)}`,
+      `hdr ${r(header)}`,
+      `tab ${r(tab)} hit=${hit ? (hit.id || hit.tagName) : 'none'}`,
+      `cv ${canvas ? r(canvas.getBoundingClientRect()) : 'none'}`,
+      `fs=${document.fullscreenElement ? (document.fullscreenElement.id || 'html') : 'no'}`,
+      `inset ${parseInt(pad.paddingTop)}/${parseInt(pad.paddingRight)}`
+        + `/${parseInt(pad.paddingBottom)}/${parseInt(pad.paddingLeft)}`,
+    ].join('  ');
+  };
+  say();
+  for (const event of ['resize', 'scroll', 'orientationchange', 'fullscreenchange'])
+    addEventListener(event, say, true);
+  visualViewport.addEventListener('resize', say);
+  visualViewport.addEventListener('scroll', say);
+  setInterval(say, 400);
+})();
+// ---- end of the temporary probe ------------------------------------------
+
 // FULLSCREEN TAKES THE WHOLE PAGE, NOT THE GAME.
 //
 // This asked `#screen` for fullscreen, which is the obvious reading of "make

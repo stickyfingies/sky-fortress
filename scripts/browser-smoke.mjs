@@ -243,7 +243,15 @@ async function fullscreenKeepsTheTabs(page) {
   if (on.full) {
     if (!on.inView) bad(`the Agent tab is off screen in fullscreen (${on.tab})`);
     if (!on.reachable) bad(`the Agent tab cannot be touched in fullscreen: ${on.hit} is over it`);
-    if (!/leave/i.test(on.label)) bad(`the fullscreen button still says "${on.label}" while fullscreen`);
+    // The label is repainted by a `fullscreenchange` handler, and that event is
+    // delivered after `document.fullscreenElement` is already set -- so reading
+    // it in the same breath as the flag is a race, and it passed until a couple
+    // of extra timers on the page shifted the timing. Wait for it instead: the
+    // claim is that the button relabels itself promptly, not that it has
+    // relabelled itself by the time the flag flips.
+    await page.waitForFunction(() => /leave/i.test(document.querySelector('#fullscreen').title),
+                               null, {timeout: 2000})
+      .catch(async () => bad(`the fullscreen button still says "${(await seen()).label}" while fullscreen`));
   }
 
   // And it has to let go again. Android's way out is a swipe most people do not

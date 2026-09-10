@@ -86,3 +86,10 @@ body.tab-agent #screen{visibility:hidden}
 #held{position:absolute;z-index:3;left:0;right:0;top:0;margin:0;padding:7px 12px;
   background:#3a2f12;color:#e8d9a8;border-bottom:1px solid #6b5620;
   font-size:13px;text-align:center}
+
+/* TEMPORARY, with the probe in app.js: the page reporting its own geometry on
+   the one device that has the bug. Over the game and at the bottom, because the
+   complaint is that the top of the page is not there. Delete both together. */
+#probe{position:absolute;z-index:4;left:0;right:0;bottom:0;margin:0;padding:3px 6px;
+  background:rgba(6,10,7,.82);color:#c9a869;font:10px/1.35 ui-monospace,monospace;
+  pointer-events:none;word-break:break-word}
