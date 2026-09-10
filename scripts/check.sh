@@ -72,6 +72,9 @@ tier0() {
     # The Worker keeps its own copy of the manifest and the icons so that an
     # unauthenticated fetch never wakes a container. Two copies drift silently.
     step "the Worker's PWA assets match the container's" node scripts/check-pwa-sync.mjs
+    # The agent reads `dfk help` every turn and believes it. It listed thirteen
+    # verbs that left with the multi-fortress lifecycle and never dispatched.
+    step "dfk advertises exactly the verbs it dispatches" node scripts/check-verbs.mjs
 }
 
 tier1() {

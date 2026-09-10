@@ -839,7 +839,7 @@ case "${1:-help}" in
     run)      shift; cmd_run "$@" ;;
     screen)   shift; cmd_screen "$@" ;;
     pause)    shift; run_lua dfkit/pause ;;
-    top)      shift; run_lua dfkit/toplevel ;;
+    top)      shift; with_screen "backing out to the map" run_lua dfkit/toplevel ;;
     delta)    shift; run_lua dfkit/delta "$@" ;;
     unpause)  shift; run_lua dfkit/unpause ;;
     where)    shift; run_lua dfkit/where ;;
@@ -869,15 +869,18 @@ dfk - control the fortress.
   dfk dwarves         who is alive and what they are doing
   dfk dwarf <name>    everything known about one dwarf: skills, temperament,
                       and what they are feeling and why
-  dfk events          what has happened since you last looked  <- narrate from this
+  dfk events          what has happened since you last looked
   dfk events all      the entire event log from the beginning
+  dfk delta [who]     the same feed, on a cursor of its own, for a consumer
+                      that must not eat `dfk events`'s news
   dfk run <days>      let the world run for N days, then report what happened
   dfk pause           freeze time
   dfk unpause         let time run
-  dfk save            save the fortress
   dfk where           the fortress anchor point
   dfk look            what has ACTUALLY been dug - check this before concluding
                       that an order failed
+  dfk findspot <w> <h> surface|under   free w x h floor to build on. ASK THIS
+                      rather than guessing coordinates
   dfk blueprints [q]  list ready-made fortress blueprints
   dfk dig home        carve a stairway down and a hall - START HERE
   dfk dig deeper <n>  extend the stairway n levels further down
@@ -887,6 +890,7 @@ dfk - control the fortress.
   dfk gui buttons|screen|focus   read what is on DF's own screen
   dfk gui click <label> | flow <a> <b> ...   press a control, or a sequence
   dfk gui hover <x> <y> | pick <x> <y>       aim the real cursor, and click it
+  dfk top             back out of whatever menu is open, to the plain map
   dfk screen take|drop|status   who holds the screen (the verbs above do this
                       for themselves: the game pauses and the player's input
                       goes off for as long as the verb runs)
@@ -895,30 +899,20 @@ dfk - control the fortress.
   dfk chop [n]        cut down n nearby trees - THE way to get logs
   dfk materials       what you have to build WITH, and what is blocked
   dfk pending         buildings queued but stuck waiting for materials
-  dfk doctor          check the harness is not lying to you
-  dfk fort            which fortress is active
-  dfk forts           list fortresses
-  dfk newfort <name>  start a fresh one (own state, narrative, chronicle)
-  dfk wiki [topic]    how the GAME works (brewing, farming, trade, moods...)
-  dfk wiki -s <text>  search that
-  dfk said [n]        the last n lines the player was actually told
-  dfk chronicle       this fortress's history
-  dfk chronicle add <text>   append to it, stamped with the in-game date
-  dfk playbook        what to do in the first year of this fort
-  dfk fort --path <f> resolve a path inside the active fortress
   dfk stuck           jobs that keep failing, and DF's own reason why
   dfk cancel <bld> [i]  cancel a queued job WITHOUT leaving the building
                       pointing at freed memory (plain removeJob can crash DF)
   dfk audit           scan for job corruption of the kinds that kill the game
   dfk report <text>   file a harness problem for a builder to read later
                       (no reply comes; keep playing)
-  dfk saves           every save on disk, and which fortress each belongs to
-  dfk embark <name>   generate a world and start a new fortress (minutes)
-  dfk load <fort>     load a fortress (restarts DF; --save-first to keep this one)
-  dfk test [0-3]      the harness's own test suite
   dfk apply <bp> [x,y,z]   build/dig a blueprint into the world
   dfk undo  <bp> [x,y,z]   take it back
   dfk raw <cmd>       run any DFHack command directly
+
+There is no verb here for saving, loading, creating or switching fortresses.
+Saving is the server's job and happens on its own; which fortress is loaded is
+the PLAYER's, through the game's own menus. If the wrong one is loaded, every
+verb above will refuse and name both - that is the harness working, not broken.
 
 DFHack is the real interface; these verbs are shortcuts over it. When no verb
 fits, use `dfk raw <command>`, or run Lua against the live game with
