@@ -45,7 +45,9 @@ When a turn ends the fortress is saved and uploaded before the turn is released,
 
 **The agent does not drive the screen.** `dfk gui` and `dfk trade open|request|goods` refuse: this game is on a person's display while the agent works, and nothing yet decides which of them holds the cursor. The cursor lock and the pause protocol are the next piece of work. Everything else — dig, build, chop, apply, look, stuck, audit, run, and the DFHack plugins behind them — is struct-path and unaffected.
 
-**The container still has no internet.** `enableInternet` is false; the agent reaches OpenRouter through the Worker's outbound interception, which forwards exactly one host and two paths and nothing else. Set the key with `npx wrangler secret put OPENROUTER_API_KEY`; without it the container says so at startup and turns refuse to run.
+**The container still has no internet, and never holds the key.** `enableInternet` is false; the agent reaches OpenRouter through the Worker's outbound interception, which forwards exactly one host and two paths and nothing else. Because the Worker is the only route out, it is also where the credential lives: it replaces the `Authorization` header on the way past, and what the container gets is a placeholder. That matters because the boundary between the agent and the game stops at the shell and not at Lua — `dfhack-run lua` is code execution as the game's own user — so a key inside the container is a key the agent can read. This one it cannot, because there isn't one. Set it with `npx wrangler secret put OPENROUTER_API_KEY`; without it the container says so at startup and turns refuse to run.
+
+A local checkout has ordinary internet and no Worker, so there the key is real and lives in the container. `test_live.py` runs the deployed shape anyway: it stands up the Worker's handler as a local bridge, hands the turn the placeholder, and asserts that every request the agent made carried the placeholder and not a credential.
 
 ## Save guarantees and limits
 
@@ -100,6 +102,17 @@ docker run --rm -e SAVE_URL=http://127.0.0.1:8090 \
 ```
 
 `test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that the `dfeval` Lua bridge and the turn's scratch script path work against it, that `dfk report` files, that the screen verbs refuse audibly while the struct-path half of the same verb still answers, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged *and still writable by both principals*. It fails loudly without a fixture rather than skipping.
+
+A fourth calls a real model, and is the only test that costs money:
+
+```sh
+docker run --rm -e PLAY_LIVE=1 \
+  -v /path/to/fixture.tar.gz:/fixture.tar.gz:ro \
+  -v /path/to/openrouter.key:/live-key:ro \
+  cloud-fortress:local python3 /app/test_live.py
+```
+
+`test_live.py` is the play-test for the thing everything else stubs out: an instruction in English reaching a model, coming back as tool calls, and changing the fortress. It refuses without `PLAY_LIVE=1`. It also stands up the deployed key arrangement — the Worker's outbound handler as a local bridge, a placeholder in the container — so the one path that cannot otherwise be seen before a deploy is exercised here. The key must be mounted readable by the game's user alone (uid 1001, mode 0600); that it is unreadable to the agent is asserted, and so is the fact that every request the turn made carried the placeholder.
 
 That last one is worth its own line. A restore runs as one user, `tarfile` extracting unprivileged cannot set ownership, and the `data` filter strips setgid — so a restore quietly hands the whole harness directory to whoever ran it. Nothing shows at restore time. It surfaces one turn later as an agent that can read the fortress's anchor and not update it, on a fortress that worked perfectly before it was put away. `saves.regroup_harness()` puts it back and the test asserts it did.
 

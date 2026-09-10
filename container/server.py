@@ -26,9 +26,14 @@ HOLDING = {'backup-failed', 'crashed'}
 # and the agent are launched with inherits from here, and a key in the game's
 # environment is a key in every crash dump and every `ps e`.
 #
-# What this does not do: hide the key from the agent. It has arbitrary code
+# What this does NOT do is hide the key from the agent: it has arbitrary code
 # execution inside DF via `dfhack-run lua`, and DF runs as a user in the same
-# group. See EXECUTIVE-CORE.md 2.4.
+# group. So deployed, this file does not hold a key at all -- the Worker is the
+# container's only route to OpenRouter and attaches the real credential on the
+# way out, and what arrives here is a placeholder. Reading it gets you nothing.
+# A local checkout has ordinary internet and no Worker, so there the file holds
+# the real thing and the paragraph above is the whole protection.
+# See EXECUTIVE-CORE.md 2.4 and 10.5.
 KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/run/harness/openrouter.key'))
 # One turn of the agent, and where its record goes.
 #
@@ -561,7 +566,11 @@ async def home(request):
 
 def place_api_key():
     """Move OPENROUTER_API_KEY out of this process's environment and into a
-    file the agent's user can read. Returns whether a key was found."""
+    file the agent's user can read. Returns whether a key was found.
+
+    Deployed, what moves is a placeholder rather than a credential, and the
+    empty case still means what it says: no key anywhere, so turns refuse.
+    """
     key = os.environ.pop('OPENROUTER_API_KEY', None)
     if not key:
         print('No OPENROUTER_API_KEY; turns will refuse to run.', flush=True)

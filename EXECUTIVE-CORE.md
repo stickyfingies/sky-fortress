@@ -807,13 +807,30 @@ them). It does not make the agent untrusted code. The scratch directory, added
 **search-last** so it can add names and never replace them, is what actually
 removes the reason to reach for the harness directory in the first place.
 
-The API key gets the same treatment and the same caveat. The platform hands
-secrets to the container as environment variables, so the key arrives on the
-server's process; `server.py` writes it once to a file only the shared group can
-read and then removes it from `os.environ`, before anything else is spawned, so
-it is not in DF's environment or in any child's. That is worth doing — it keeps
-the key out of crash dumps, `ps e` and argv — and it is not the same as hiding
-it from the agent.
+The API key got the same treatment and the same caveat, and then step 7 closed
+it properly. `server.py` still writes what arrives in the environment to a file
+only the shared group can read and removes it from `os.environ` before anything
+is spawned, which keeps it out of crash dumps, `ps e` and argv. That was never
+the same as hiding it from the agent, and it could not be made so from inside
+the container: whatever the agent must present to the model, the agent can read.
+
+What changed is that the container stopped being where the credential is. With
+`enableInternet` false, the Worker's outbound interception is the container's
+*only* route to OpenRouter, and a chokepoint that everything must pass is a
+place a header can be rewritten. The Worker holds the secret, replaces
+`Authorization` on the way past, and hands the container a placeholder. So the
+question "can the agent read the key" stops being about permissions: there is no
+key inside the container to read.
+
+The general shape is worth keeping in mind for anything else the agent must be
+given: **a confined process cannot be denied a credential it has to present,
+so move the presenting somewhere it cannot reach.** It only became available
+because cutting off the internet forced every request through one door.
+
+`test_live.py` stands that arrangement up locally — the Worker's handler as a
+bridge, the placeholder in the container — and asserts that every request a real
+turn made carried the placeholder. Deployed, `wrangler secret put
+OPENROUTER_API_KEY` is the only place the real one exists.
 
 ### 10.6 A restore quietly un-shares the shared directory
 

@@ -5,12 +5,23 @@ export { ContainerProxy } from '@cloudflare/containers';
 // 5m sleepAfter below this is roughly an hour for a retry or a person to land.
 const HOLD_LIMIT = 12;
 
-// The agent's key reaches the container as an environment variable, and nowhere
-// else. Declared here rather than waiting for `npm run types` to notice it, so a
-// checkout without it in .dev.vars still typechecks.
+// The agent's key never reaches the container at all. It stays in the Worker,
+// which attaches it on the way out -- see the outbound handler below. Declared
+// here rather than waiting for `npm run types` to notice it, so a checkout
+// without it in .dev.vars still typechecks.
+// Both shapes of it: the Worker's handlers are typed against the global `Env`
+// and the outbound handlers against `Cloudflare.Env`, and wrangler generates
+// the two separately.
 declare global {
   interface Env { OPENROUTER_API_KEY?: string }
+  namespace Cloudflare { interface Env { OPENROUTER_API_KEY?: string } }
 }
+
+// What the container gets instead of a key. It has to be a non-empty
+// key-shaped string, because the agent runtime will not send an Authorization
+// header at all without one, and the Worker can only replace a header that
+// exists. Anyone who reads it out of the container has read nothing.
+const KEY_STANDS_HERE = 'sk-worker-attaches-the-real-key';
 
 export class Fortress extends Container<Env> {
   defaultPort = 8080;
@@ -19,9 +30,11 @@ export class Fortress extends Container<Env> {
   // handler below and can reach nothing else -- see the note there.
   enableInternet = false;
   override envVars = {
-    // Absent secret -> empty string -> the container reports that turns will
-    // refuse to run, which is the honest state and not a crash.
-    OPENROUTER_API_KEY: this.env.OPENROUTER_API_KEY ?? '',
+    // A placeholder when a key exists, and an empty string when one does not.
+    // The empty case matters: the container reports at startup that turns will
+    // refuse to run, and that stays true and visible now that it cannot tell
+    // whether a key exists by looking at one.
+    OPENROUTER_API_KEY: this.env.OPENROUTER_API_KEY ? KEY_STANDS_HERE : '',
     OPENROUTER_BASE_URL: 'http://openrouter.internal/api/v1',
   };
 
@@ -96,12 +109,32 @@ Fortress.outboundByHost = {
   // exactly one request -- POST /api/v1/chat/completions -- and no others.
   // /models is here because `--offline` is what suppresses the startup calls,
   // and a future turn without it should degrade to a listing rather than a 403.
-  'openrouter.internal': async (request) => {
+  'openrouter.internal': async (request, env) => {
     const url = new URL(request.url);
     const chat = request.method === 'POST' && url.pathname === '/api/v1/chat/completions';
     const models = request.method === 'GET' && url.pathname === '/api/v1/models';
     if (!chat && !models) return new Response('Not a permitted model request', { status: 403 });
-    return fetch(new Request(`https://openrouter.ai${url.pathname}${url.search}`, request));
+    // THE KEY LIVES HERE AND NOWHERE ELSE.
+    //
+    // Being the only route out is what makes this possible: whatever the
+    // container sent is discarded and the real credential is attached here, so
+    // the container holds a placeholder and an agent that reads it -- which it
+    // can, `dfhack-run lua` is code execution as the game's own user -- has
+    // read nothing. This is the one move that actually closes the gap that
+    // ownership and uid separation only narrow. See EXECUTIVE-CORE.md 10.5.
+    if (!env.OPENROUTER_API_KEY) {
+      return new Response('No model key is configured for this fortress', { status: 503 });
+    }
+    const headers = new Headers(request.headers);
+    headers.set('authorization', `Bearer ${env.OPENROUTER_API_KEY}`);
+    // Rebuilt field by field rather than `new Request(url, request)`, whose
+    // headers are not reliably mutable, and returned directly so the response
+    // body streams rather than being buffered here.
+    return fetch(`https://openrouter.ai${url.pathname}${url.search}`, {
+      method: request.method,
+      headers,
+      body: request.body,
+    });
   },
   'saves.internal': async (request, env, ctx) => {
     const path = new URL(request.url).pathname;
