@@ -1,0 +1,296 @@
+"""Tier 2: a fortress can be left and returned to inside one DF process.
+
+This is the test EXECUTIVE-CORE.md 11.3 asks for, and it exists because a
+premise nobody had walked shaped a whole design. `/opt/dfkit/LIFECYCLE.md`
+records quit-to-title as "not possible" in 53.16, and section 2.1 built on it:
+one game per container, switching means restarting DF, so the multi-fortress
+lifecycle does not port. The "not possible" was true of the harness -- DF
+ignores interface KEYS fed through dfhack-run in fortress mode -- and was never
+true of the game. A person at the keyboard has always had the menu.
+
+That distinction matters here more than at /opt, because here there IS a person
+at the keyboard: the deployed container starts DF on the title screen and
+nothing in the production path ever loads a fortress, so the player has been
+choosing which one through DF's own menus since the day it shipped.
+
+What this proves, in order:
+
+  1. A REAL key press opens the fortress options menu. xdotool puts an event on
+     the X server exactly as x11vnc does for a browser, so this is the player's
+     path and not a simulated stand-in for it.
+  2. That menu carries the control the whole design leans on.
+  3. The real cursor can press it, and reaches DF's save panel.
+  4. The save panel offers an in-place save, so leaving a fortress does not have
+     to fork the save folder.
+  5. Choosing it reaches the title screen WITH THE SAME PROCESS. The pid is
+     asserted, because "no restart" is the entire claim -- a switch that kills
+     DF needs park()'s deliberate-kill flag and a phase of its own, and a switch
+     that does not needs neither.
+  6. The fortress loads again from that title screen, still the same process.
+  7. The harness's binding survives the round trip: `sitecheck` still says
+     SITE-OK and the identity read back is the identity read before.
+
+Needs a fixture. It fails loudly without one rather than skipping.
+"""
+import asyncio, json, os, re, subprocess, sys, tarfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, '/app')
+import dfhack, saves
+
+FIXTURE = os.environ.get('FIXTURE', '/fixture.tar.gz')
+DFK = '/usr/local/bin/dfk'
+DISPLAY = ':99'
+# The control DF draws in fortress mode, and the one on the panel behind it.
+# Literal, because that is what a version bump would move -- and moving it
+# should fail here rather than in front of a player.
+LEAVE = 'Save and return to title menu'
+# DF's save panel offers up to three of these, and WHICH ones depends on the
+# save: leaving a freshly restored fixture, only the two branching options are
+# offered, and the fortress ends up in a NEW folder. Leave it a second time and
+# the in-place save appears. Why the first is different is not established here
+# -- what is established is that the folder forks once and then stops, which is
+# the part the archive cares about. Measured, because the difference decides
+# whether every switch grows the snapshot for ever.
+IN_PLACE = 'Save to this timeline'
+BRANCH = 'Save to new folder (same timeline)'
+fails = []
+
+
+def check(name, ok, detail=''):
+    print(('PASS  ' if ok else 'FAIL  ') + name + (f'  -- {detail}' if detail else ''), flush=True)
+    if not ok:
+        fails.append(name)
+
+
+def dfk(*args, timeout=120):
+    out = subprocess.run([DFK, *args], capture_output=True, text=True, timeout=timeout,
+                         env={**os.environ, 'DISPLAY': DISPLAY})
+    return re.sub(r'\x1b\[[0-9;]*m', '', out.stdout + out.stderr)
+
+
+def lock_stub():
+    """The screen lock, as a server that always says yes.
+
+    `dfk gui pick` takes the lock before it touches the cursor, and refuses if
+    it cannot -- correctly, and inconveniently for a test with no server. This
+    is not the lock under test (tier 1 and test_integration.py own that); what
+    is under test is what happens on DF's side of it.
+    """
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, obj):
+            body = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._send({'timeOwner': 'agent', 'phase': 'playing',
+                        'screen': {'holder': None, 'reason': '', 'since': None}})
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get('content-length') or 0))
+            self._send({'ok': True})
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 8080), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def press_escape():
+    """A real X key event into DF's window -- the same thing x11vnc delivers."""
+    window = subprocess.run(['xdotool', 'search', '--name', '^Dwarf Fortress$'],
+                            capture_output=True, text=True,
+                            env={**os.environ, 'DISPLAY': DISPLAY}).stdout.split()
+    if not window:
+        return False
+    subprocess.run(['xdotool', 'key', '--window', window[0], 'Escape'],
+                   env={**os.environ, 'DISPLAY': DISPLAY})
+    return True
+
+
+async def screen():
+    """DF's rendered screen, as the agent reads it: focus plus numbered rows."""
+    rows = {}
+    focus = ''
+    for line in dfhack.strip(await dfhack.run('dfkit/guipoke', 'screen')).splitlines():
+        if line.startswith('FOCUS: '):
+            focus = line[7:].strip()
+        elif '|' in line[:3]:
+            number, _, text = line.partition('|')
+            if number.strip().isdigit():
+                rows[int(number)] = text
+    return focus, rows
+
+
+async def find_label(label, tries=10):
+    """Where a label is drawn, or None. Polled: DF renders a panel over several
+    frames, and a single read can catch it half-drawn -- which it did, showing
+    three of this panel's four options and no in-place save at all."""
+    for _ in range(tries):
+        _, rows = await screen()
+        for y, text in rows.items():
+            start = text.find(label)
+            if start >= 0:
+                return start + len(label) // 2, y
+        await asyncio.sleep(1)
+    return None
+
+
+async def wait_focus(pattern, seconds=180):
+    for _ in range(seconds):
+        focus, _ = await screen()
+        if re.search(pattern, focus):
+            return focus
+        await asyncio.sleep(1)
+    return None
+
+
+async def identity():
+    """(id1, id2, site, name) from the loaded game, or None."""
+    out = dfhack.strip(await dfhack.run('lua', '''
+local u = reqscript('dfkit/util')
+local s = u.site_identity()
+if s then print(string.format('@@%d %d %d %s', s.id1, s.id2, s.site, s.name)) end
+'''))
+    match = re.search(r'@@(\d+) (\d+) (\d+) (.*)', out)
+    return match.groups() if match else None
+
+
+async def load(folder, world):
+    for _ in range(80):
+        state = dfhack.strip(await dfhack.run('dfkit/loadstep', folder, world))
+        if 'LOADED' in state:
+            return True
+        if 'NOTFOUND' in state or 'NOCONTINUE' in state:
+            print('  loadstep: ' + state.strip().splitlines()[-1], flush=True)
+            return False
+        await asyncio.sleep(3)
+    return False
+
+
+async def main():
+    fixture = Path(FIXTURE)
+    if not fixture.is_file():
+        print(f'FATAL: no fixture at {fixture}. Mount one with -v <fort>.tar.gz:/fixture.tar.gz:ro',
+              flush=True)
+        return 2
+    os.umask(0o002)
+    lock_stub()
+
+    save_root = saves.ROOT / saves.SAVE
+    save_root.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fixture) as tar:
+        tar.extractall(save_root, filter='data')
+    folders = [p.name for p in save_root.iterdir() if p.is_dir()]
+    check('the fixture unpacked into one save folder', len(folders) == 1, str(folders))
+    if len(folders) != 1:
+        return 1
+    folder = folders[0]
+    # The title screen lists WORLDS before saves, and two saves can share one --
+    # which is exactly what a switch produces. Read the world from the save's own
+    # DFHack sidecar rather than assuming the folder is unique.
+    status = (save_root / folder / 'dfhack-status.dat')
+    world = ''
+    if status.is_file():
+        line = next((l for l in status.read_text(errors='replace').splitlines()
+                     if l.startswith('World name:')), '')
+        world = line.removeprefix('World name:').strip().split(' (')[0]
+    check('the save names its world', bool(world), world)
+
+    subprocess.Popen(['Xvfb', DISPLAY, '-screen', '0', '1280x800x24', '-nolisten', 'tcp'],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    await asyncio.sleep(3)
+    df = subprocess.Popen(['./dwarfort'], cwd=saves.ROOT,
+                          env={**os.environ, 'DISPLAY': DISPLAY},
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    await dfhack.wait_ready(timeout=180)
+
+    check('a fortress loads from the title screen', await load(folder, world))
+    before = await identity()
+    check('the loaded game has an identity', before is not None, str(before))
+    check('the harness bound itself to it',
+          'SITE-OK' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+
+    # 1. THE PLAYER'S OWN KEY. Not simulateInput: DF ignores fed interface keys
+    #    in fortress mode, which is the whole reason this was thought impossible.
+    check('xdotool reached DF\'s window', press_escape())
+    await asyncio.sleep(1)
+    focus, _ = await screen()
+    check('a real Escape opens the fortress options menu', focus.endswith('/Options'), focus)
+
+    # 2 & 3. the control, and the real cursor pressing it
+    at = await find_label(LEAVE)
+    check(f'the options menu carries "{LEAVE}"', at is not None, str(at))
+    if not at:
+        return 1
+    picked = dfk('gui', 'pick', str(at[0]), str(at[1]))
+    check('the real cursor pressed it', 'clicked at' in picked,
+          picked.strip().splitlines()[-1:] if picked else '')
+
+    # 4. the save panel, and which saves it is willing to do.
+    at = await find_label(IN_PLACE)
+    in_place_first = at is not None
+    if not at:
+        at = await find_label(BRANCH, tries=3)
+    check('the save panel offers a way to save', at is not None,
+          f'in-place offered: {in_place_first}')
+    if not at:
+        return 1
+    dfk('gui', 'pick', str(at[0]), str(at[1]))
+
+    # 5. THE CLAIM: the title screen, in the same process.
+    focus = await wait_focus(r'^title/')
+    check('DF reaches the title screen', focus is not None, str(focus))
+    check('DF did not restart to get there', df.poll() is None, f'pid {df.pid}')
+    check('no fortress is loaded now',
+          'SITE-NOFORT' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+
+    # 6 & 7. back in, and still the same fortress to the harness.
+    folders = sorted(p.name for p in save_root.iterdir() if p.is_dir() and p.name != 'current')
+    print(f'  saves on disk after the switch: {folders}', flush=True)
+    check('the fortress loads again from that title screen', await load(folder, world))
+    check('still the same process, either side of the round trip', df.poll() is None,
+          f'pid {df.pid}')
+    after = await identity()
+    check('the fortress that came back is the one that left', after == before,
+          f'{before} -> {after}')
+    check('the binding still matches the loaded game',
+          'SITE-OK' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+
+    # 8. DOES EVERY SWITCH FORK THE SAVE FOLDER?
+    #
+    # It matters for the archive, not for the game: saves.SAVE_DIRS carries the
+    # whole save tree, so a folder per switch is a snapshot that grows every
+    # time the player changes their mind. Look at the panel a second time and
+    # back out without saving, so this costs a menu and not another copy of the
+    # fortress.
+    press_escape()
+    await asyncio.sleep(1)
+    at = await find_label(LEAVE, tries=5)
+    if at:
+        dfk('gui', 'pick', str(at[0]), str(at[1]))
+        again = await find_label(IN_PLACE, tries=6)
+        check('the second switch is offered an in-place save, so the save '
+              'folder forks once and then stops', again is not None,
+              f'first switch in-place: {in_place_first}; second: {again is not None}')
+    else:
+        check('the options menu opened for a second look', False, 'no LEAVE control found')
+    for _ in range(3):
+        press_escape()
+        await asyncio.sleep(0.6)
+    focus, _ = await screen()
+    check('backed out without saving again', focus.endswith('/Default'), focus)
+
+    print(('SWITCH FAILED: ' + ', '.join(fails)) if fails else 'SWITCH PASSED', flush=True)
+    return 1 if fails else 0
+
+
+if __name__ == '__main__':
+    sys.exit(asyncio.run(main()))

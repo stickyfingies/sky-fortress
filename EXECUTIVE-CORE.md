@@ -1580,21 +1580,83 @@ Retire at this location
 ```
 
 and `df.viewscreen_game_cleanerst` exists in 53.16 to tear a loaded world back
-down. The strings and the viewscreen are evidence that DF has the path; they are
-not evidence that a player over VNC can walk it, because nobody has. Two
-questions, both open, and settling them is step 1:
+down.
 
-**Can a person switch fortresses without a restart?** Probably — this is DF's
-own menu and the container's DF is an ordinary DF — but "probably" is how §2.1
-came to rest on a premise nobody checked. Walk it: Esc, save and return to
-title, Continue, pick the other save.
+**Settled, 10 Sep 2026, and `container/test_switch.py` is the record.** Both
+questions were open when this section was written; both were walked in a real
+container against the fixture fortress, and both are yes:
 
-**Can the harness drive that menu?**
-The screen path writes `gps.mouse_x/y` directly and feeds a click — the same
-mechanism `loadstep` uses successfully on the title screen — so there is reason
-to think it reaches an in-fortress menu too, but "fed keys are ignored" was true
-enough to shape a whole design and nobody has tested the click path against this
-menu. Do not write a `dfk load` until both are settled either way.
+```
+PASS  a real Escape opens the fortress options menu  -- dwarfmode/Options
+PASS  the options menu carries "Save and return to title menu"  -- (79, 25)
+PASS  the real cursor pressed it
+PASS  DF reaches the title screen  -- title/Default
+PASS  DF did not restart to get there  -- pid 17
+PASS  the fortress loads again from that title screen
+PASS  still the same process, either side of the round trip  -- pid 17
+PASS  the fortress that came back is the one that left
+PASS  the binding still matches the loaded game
+```
+
+The whole round trip — fortress, options menu, save, title screen, load, fortress
+— happens inside **one DF process**. The pid is asserted rather than assumed,
+because "no restart" is the entire claim: a switch that kills DF needs `park()`'s
+deliberate-kill flag and a phase of its own, and a switch that does not needs
+neither. It does not. **§11.7's conditional resolves to the easy branch.**
+
+Three things the walk turned up that no amount of reading would have:
+
+**The player's key is a real key.** `xdotool key Escape` puts an event on the X
+server exactly as x11vnc does for a browser, so the test drives the player's own
+path rather than a stand-in for it. `simulateInput` — what "not possible" was
+about — still does nothing in fortress mode.
+
+**The save folder forks once, then stops.** DF's save panel offers up to three
+choices, and which ones depends on the save. Leaving a freshly *restored*
+fortress, only `Save to new timeline` and `Save to new folder (same timeline)`
+are offered, so the fortress lands in a new folder (`region1`, beside the
+fixture's own). Leave it a second time and `Save to this timeline` has appeared.
+Why the first is different is not established; what is established is that the
+folder count stops growing, which is the part §11.8's archive cost cares about.
+And it is another argument for §11.4's derived key: **the folder a fortress is
+in is not its identity, and changes underneath it.**
+
+**A branch is the same fortress.** `sitecheck` says `SITE-OK` across the round
+trip — the new folder carries the same `(id1, id2, site)`, so the harness treats
+a timeline branch as the fortress it branched from. That is the right answer,
+and it is what keying harness state on identity rather than folder buys.
+
+#### The one thing that cannot drive this menu is `dfk gui click`
+
+`dfk gui pick` — real cursor, `xdotool mousemove` then click where it landed —
+drives the options menu. `dfk gui click <label>` does not, and the way it fails
+is worse than failing:
+
+    DFKIT-ERROR: found "Save and return to title menu" on row 25, but no
+    control there produced the expected result (tried columns 79,111,114,117)
+
+The press had landed. The submenu was open. `gui.activate()` verifies a click by
+looking for a change, and the module's own NOTE records why it can only look at
+`focus()` — the rendered tile buffer does not refresh mid-script, so a script
+that clicks and re-reads the screen reads stale tiles. DF 53's fortress menus
+change the *panel* without changing the viewscreen, so a press that worked is
+indistinguishable from a press that hit nothing, and the agent is told its click
+did not land when it did.
+
+Worse, it then kept pressing. Columns 111, 114 and 117 are not controls; they
+are the `X::X::X:` of the terrain drawn *behind* the panel, picked up by a
+candidate scan that ran across the whole row. Clicking them closes the player's
+menu. **Fixed here**: candidates are now bounded to the box the label is drawn
+in (`panel_span`), which on this row leaves exactly column 79, and the failure
+message now says what was actually observed — the viewscreen did not change,
+that is all one frame can see, go and read `dfk gui screen`.
+
+The verification itself is not fixed and cannot be from inside one invocation.
+The shape that works is the one `dfk gui flow` and `trade_open` already use:
+one click per invocation, with the next invocation reading the refreshed screen.
+Anything that drives DF's panel menus — a fortress picker, if §11.4's optional
+one is ever built — has to be sequenced that way rather than through
+`gui click`.
 
 ### 11.4 The design: observe the switch, never perform it
 
@@ -1724,17 +1786,19 @@ time rule. One DF process means one active fortress means the turn lock is
 already the right shape: there is no such thing as two concurrent turns on two
 fortresses, and nothing here should invent one.
 
-Park is also untouched **if** switching stays player-driven through DF's own
-menu, because DF never exits. If §11.3 lands on the restart path instead, a
-switch needs `park()`'s `parking`-flag pattern so `watch()` does not report the
-deliberate kill as a crash, plus a `switching` phase that is neither stoppable
-nor holding unsaved work.
+Park is also untouched. That was conditional when this was written — on whether
+switching costs a restart — and §11.3 settled it: the whole round trip happens
+in one DF process, so there is no deliberate kill for `watch()` to mistake for a
+crash and no `switching` phase to invent. The park path does not change at all.
 
 ### 11.8 Costs, and the questions worth deciding early
 
 - **The snapshot is monolithic and re-uploads everything on every park.** The
   test fixture is 12 MB compressed for a small fortress; a real one is larger,
-  and N fortresses multiply it, on every park and every post-turn save. Nothing
+  and N fortresses multiply it, on every park and every post-turn save. §11.3
+  adds one folder per fortress to that count — the first time each is left, DF
+  writes it to a new folder and the old one stays on disk — after which it stops
+  growing. Nothing
   breaks — R2 chunks at 16 MiB — but the bill and the park latency both scale
   with fortresses the player is not playing. Per-fortress snapshot keys with a
   manifest-of-manifests is the fix if it matters; measure before building it.

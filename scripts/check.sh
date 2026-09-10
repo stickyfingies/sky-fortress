@@ -130,6 +130,18 @@ sys.exit(0 if socket.socket().connect_ex((\"127.0.0.1\",8090))==0 else 1)" && br
     fi
     step "the verbs, the clock and the round trip against a loaded fortress" \
         docker exec "$box" python3 /app/test_fortress.py
+    # Its own container: it leaves the fortress, which is the one thing the
+    # fixture container above must still have when doctor looks at it.
+    local switch=sf-check-switch
+    disposable "$switch"
+    if ! docker run -d --name "$switch" -e SAVE_URL=http://127.0.0.1:8090 \
+            -v "$FIXTURE:/fixture.tar.gz:ro" "$IMAGE" sleep 3600 >/dev/null; then
+        missing "could not start the switch container"
+    else
+        step "a fortress can be left and returned to without restarting DF" \
+            docker exec "$switch" python3 /app/test_switch.py
+    fi
+    docker rm -f "$switch" >/dev/null 2>&1
     # Last, and on purpose: this is the state a container is actually in when a
     # player reaches it - a fortress restored out of R2 by a process that is not
     # the one that will play it.

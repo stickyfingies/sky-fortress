@@ -207,17 +207,41 @@ function click_verified(x, y, settle)
     return false
 end
 
+-- The panel the label is drawn inside, as a column range.
+--
+-- DF 53 draws its menus as boxes ON TOP OF the live map, and the map is full of
+-- the same characters this scans for. Without this bound, a label on row 25 of
+-- the fortress options menu produced candidates at columns 111, 114 and 117 --
+-- the `X::X::X:` of the terrain BEHIND the panel. Those are not controls; they
+-- are the map, and clicking them closes the player's menu. Measured, not
+-- guessed: `dfk gui click "Save and return to title menu"` pressed all three.
+local function panel_span(row, from, to)
+    local left, right = 1, #row
+    for x = from - 1, 1, -1 do
+        local c = row:sub(x, x)
+        if c == '|' or c == '+' then left = x; break end
+    end
+    for x = to + 1, #row do
+        local c = row:sub(x, x)
+        if c == '|' or c == '+' then right = x; break end
+    end
+    return left, right
+end
+
 -- Candidate control cells on a row, best-first. Screen-edge borders are
 -- excluded: clicking column 0 hit the window frame and opened an unrelated
--- alert, which "something changed" happily reported as success.
-local function row_targets(row, label_x)
+-- alert, which "something changed" happily reported as success. Candidates
+-- outside the label's own panel are excluded for the stronger reason above:
+-- they are not merely unhelpful, they are presses into somebody else's game.
+local function row_targets(row, label_x, lo, hi)
     local w = dfhack.screen.getWindowSize()
     local t, seen = {}, {}
     local function add(x)
-        if x and x >= 2 and x <= w - 3 and not seen[x] then seen[x] = true; t[#t + 1] = x end
+        if x and x >= 2 and x <= w - 3 and x >= lo and x <= hi
+           and not seen[x] then seen[x] = true; t[#t + 1] = x end
     end
     add(label_x)
-    for x = 1, #row do
+    for x = lo, hi do
         local c = row:sub(x, x)
         if c == '+' or c == 'x' or c == 'X' then add(x - 1) end
     end
@@ -241,9 +265,10 @@ function activate(label, opts)
         local s = r:find(label, 1, true)
         if s then
             local label_x = (s - 1) + math.floor(#label / 2)
+            local lo, hi = panel_span(r, s, s + #label - 1)
             local start_focus = focus()
             local tried = {}
-            for _, x in ipairs(row_targets(r, label_x)) do
+            for _, x in ipairs(row_targets(r, label_x, lo, hi)) do
                 tried[#tried + 1] = tostring(x)
                 if click_verified(x, y - 1) then
                     local ok = true
@@ -260,9 +285,20 @@ function activate(label, opts)
                     end
                 end
             end
+            -- CAREFUL WITH THIS MESSAGE. It used to say the control "produced
+            -- no result", which is more than this can know: the only signal
+            -- available inside one invocation is focus() (see the NOTE below
+            -- -- the tile buffer does not refresh mid-script), and DF 53's
+            -- panel menus change the PANEL without changing the viewscreen. A
+            -- press that opened a submenu therefore reads exactly like a press
+            -- that hit nothing, and the agent was told its click had not landed
+            -- when it had. Say what was actually observed and send the caller
+            -- to look for themselves.
             return false, string.format(
-                'found "%s" on row %d, but no control there produced the expected result '
-                .. '(tried columns %s). Row: [%s]',
+                'clicked "%s" on row %d at column(s) %s and the viewscreen did not change. '
+                .. 'That is all this can see in one frame: if the control opened a panel '
+                .. 'rather than a screen, it DID take. Read `dfk gui screen` before '
+                .. 'pressing anything else. Row: [%s]',
                 label, y - 1, table.concat(tried, ','), r:sub(1, 70))
         end
     end
