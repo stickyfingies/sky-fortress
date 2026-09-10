@@ -1,0 +1,537 @@
+# Porting the executive core into Sky Fortress
+
+Scope memo, 10 Sep 2026. Uncommitted. Nothing here has been built.
+
+Decisions in §1 and §8 are settled. One question remains open and is an
+experiment rather than a judgement: whether `xdotool` can drive DF under x11vnc,
+which decides if the screen path ships in pass 1 or becomes pass 2 (§7.4).
+
+Sky Fortress (the repo calls itself Cloud Fortress) already hosts a fortress and
+streams it to a person. The `/opt` harness already turns intent into verified
+game state. This is the case for moving the second thing into the first, what
+that costs, and what it is not.
+
+---
+
+## 0. What "executive core" means, precisely
+
+The `/opt` harness does two separable jobs:
+
+- **Executive** — turn an instruction into a real change in the running game,
+  then read the game back to find out what actually became of it.
+- **Narrative** — turn that verified delta into prose for a player.
+
+The line between them is not "player-facing vs. not". It is **who is allowed to
+author a claim**. The executive half only ever reports what it read out of a
+struct; the narrative half is the only thing permitted to phrase it. The harness
+enforces this today by keeping the acting agent out of `narrative.md` entirely
+(`pi-play` lines 155-168, JOURNAL 52/53/56).
+
+That split is why this port is tractable. Everything below classifies against it.
+
+**The core, stated as a list:** the DFHack Lua bridge; the ~2,200 lines of
+`dfkit/*.lua` that read and write game state; the `dfk` verb dispatcher over
+them; the delta/cursor state model; the verification doctrine and the tests
+(`doctor`, `selftest`) that keep it honest; and the turn-execution discipline
+(one at a time, survives a server restart, failure is visible).
+
+---
+
+## 1. Decisions taken
+
+Settled 10 Sep 2026. Recorded here because three of them change the shape of the
+work below, not just its size.
+
+**D1 — the agent runs in the container, to start.** Add Node and `pi` to the
+image; `OPENROUTER_API_KEY` arrives as container env, not baked. The executive
+core is a local control surface — `dfk run` alone makes dozens of RPC calls per
+game day — so a verb surface over the wire would pay a round trip for each one.
+Only the *turn request* is authenticated at the Worker: `POST /turn` reaches
+`server.py`, which runs the agent locally. That is `/command` today, minus the
+network. Nothing here forecloses moving the agent out later; the verb surface is
+the same either way.
+
+**D2 — real time or paused. No in-between.** This is the decision with the
+longest reach, and it is a stronger rule than "the agent should not fast-forward".
+
+- `fastforward.lua` and `PLAY_FPS` **leave**. There is no 300 FPS mode, so a
+  game day costs what a game day costs (~12s of wall clock) and `dfk run 3` is
+  half a minute of real time. That is affordable and it means the player and the
+  agent are always watching the same clock.
+- The binary is a *speed* rule; ownership follows from it. While a browser is
+  connected, the player owns `pause_state` and the agent only reads it. When the
+  last tab disconnects, the agent may pause — and should, because an unattended
+  fortress that keeps running both drifts (a killed session once let DF run two
+  game years and the fort starved) and bills.
+- **A consequence worth stating plainly: DF freezes while any menu is on top.**
+  That is why `dfk run` currently forces the screen to top level before it
+  unpauses. Under D2 it must not — if the player has a menu open, time stops for
+  the agent too, and that is *correct*. The agent's observe loop has to report
+  "no time passed, the player is in a menu" as a legible state rather than as the
+  failure `dfk run` currently raises.
+
+**D3 — invert the chown.** Root owns `/opt/df`; `dwarf` owns only what DF itself
+writes. Detail in §2.4.
+
+**D4 — the screen path ships in v1.** Not deferred. `xdotool` goes in the image,
+the cursor lock is real work rather than a future note, and `gui`/`trade` are in
+scope. This promotes one known unknown onto the critical path — see §6 — and it
+should be spiked in P0, because discovering at P5 that `xdotool` cannot drive DF
+under x11vnc would invalidate the last phase after everything else is built.
+
+**A protocol that falls out of D2 + D4.** Screen-path work should happen with the
+game **paused**: pause, take the screen, drive the menu, unpause. It is
+"no in-between" compliant, and it removes the race from the game's side — a
+paused DF is not redrawing under the agent's hover. It does not remove the need
+for the input lock in `server.py`, because the player's hand is still on the
+mouse; it just shrinks what the lock has to protect from "a live simulation" to
+"one cursor". When a player is connected and the agent needs the screen, that
+pause is a visible interruption and should be announced in the UI, not silent.
+
+## 2. Architectural deltas
+
+### 2.1 The lifecycle collapses, and that is a large scope cut
+
+`/opt` grew a whole multi-fortress lifecycle: `/opt/forts/.active` as the single
+record of which fort is live, named saves, `dfk load` restarting DF because
+53.16 has no quit-to-title, retirement, `newfort`, `embark`. Sky Fortress has a
+different and *already tested* answer: one named Durable Object, one game, R2
+snapshots with fail-closed guarantees, restore-before-launch.
+
+These conflict. Sky Fortress's model is better for its context and has
+production evidence behind it. So: `dfk save/load/saves/embark/newfort/fort
+--switch/--retire` and `.active` **do not port**. That removes `newfort` (140
+lines), most of `LIFECYCLE.md`, `embarkstep.lua`, `loadstep.lua`, `savestate.lua`,
+and the majority of `selftest`'s 28 host-coupled lines.
+
+`fortpath()` still has to exist, but degenerates to a constant.
+
+### 2.2 Fort state must enter the R2 archive — P0-adjacent
+
+`saves.backup()` archives DF's save directories plus `prefs/`. The executive
+core's own state is not in there:
+
+```
+state/anchor              where the fortress entrance is
+state/jobfeed.txt         518 KB on the live fort; the record of what dwarves did
+state/jobsnap.txt         jobwatch's baseline
+state/report_cursor       what `dfk events` has already reported
+state/delta-*.{cursor,feedpos,snap}   per-consumer read positions
+```
+
+Lose `anchor` and `dfk where`, `dfk dig home`, `dfk apply` all lose their origin.
+Lose `report_cursor` and `dfk events` re-reports the fortress's entire history as
+new. Neither fails loudly — they fail *plausibly*, which is the exact class of
+bug the README already caught once when every snapshot was a hollow archive of
+an empty folder.
+
+So: add the state directory to the archived paths, and extend
+`test_integration.py` to assert it against a real running instance rather than
+against our own constant — same reasoning that is already written down there.
+
+One design note: `jobfeed.txt` is append-only and unbounded. On a long fort it
+will dominate the snapshot. Truncating it breaks every consumer that holds a byte
+offset into it (`delta-*.feedpos`), so rotation needs to be offset-aware or not
+happen. Flagging it now rather than discovering it at 50 MB.
+
+### 2.3 Co-play is the default here, not a future feature
+
+At `/opt`, the agent is alone with the game. In Sky Fortress a person may be
+holding the mouse. That re-sorts the verb surface into two sets:
+
+**Struct path — ports clean, safe under co-play.** `status` `dwarves` `dossier`
+`look` `where` `events` `stuck` `audit` `materials` `dig` `build` `chop` `apply`
+`undo` `cancel` `jobwatch` `delta`. None touch the viewscreen or the cursor.
+`dig`/`build` go through quickfort (`dfk:802`), not the UI. The player watching
+over VNC sees designations appear live — that is the good version of this feature
+and it needs no coordination.
+
+**Screen path — needs an exclusive-input lock.** `gui.lua` (325 lines),
+`guipoke.lua`, `toplevel.lua`, `mousecal.lua`, and `trade`/`tradeopen` which
+depend on them. `gui.click_here()` reads `gps.mouse_x/y` at `feed()` time while
+aiming is a separate `xdotool mousemove`, so hover-then-click is a non-atomic
+read-modify-write against a resource the human also holds. `toplevel` closes
+whatever menu the player has open.
+
+The lock belongs in `server.py`, next to the VNC bridge, because that is where
+player input already flows. Not `TURN_LOCK` — that guards turn *spawning*.
+
+Per D4 this ships in v1, and per the pause protocol in §1 the lock's job is
+smaller than it first looks: it holds the *cursor and the screen stack* for the
+duration of one menu sequence, against a human, while the simulation is stopped.
+Queue the player's input and say so on the bar; do not drop it.
+
+### 2.4 The privilege boundary has no analogue yet
+
+Two `/opt` invariants are Tier 0 tests because both have already failed:
+`dfhack-config/scripts/` and everything in it is root-owned, and the agent's
+scratch directory is added **search-last** so a scratch `dfkit/status.lua` can
+never resolve ahead of the real one.
+
+The Dockerfile currently does `chown -R dwarf:dwarf /opt/df` and then `USER
+dwarf`. An in-container agent running as `dwarf` could rewrite any dfkit script —
+which is the harness lying to the player through the filesystem, the precise
+failure JOURNAL 58 records.
+
+It is worse than just dfkit. That `chown -R` hands the agent's uid the whole
+DFHack tree: `hack/scripts/` (stock `quickfort`, `workorder` — everything dfkit
+*calls*), `dfhack.init`, and `dfhack-config/blueprints/`, where `dfkit_home.csv`
+has to live for quickfort to find it. Installing dfkit under root-owned `/app`
+protects dfkit and nothing dfkit depends on, which reopens JOURNAL 58 by a
+different route.
+
+The fix is to invert the chown rather than relocate one directory: **root owns
+`/opt/df`; `dwarf` owns only what DF itself writes** — `userdata/`, `prefs/`,
+`gamelog.txt`, `stderr.log`. Then install dfkit and the blueprints into the
+root-owned tree, and keep `addScriptPath(dir, false)` search-last when adding
+per-turn scratch. Still a small Dockerfile change, but it must land before an
+agent runs in-container, not after.
+
+### 2.5 Ship bash; do not rewrite `dfk` into async Python
+
+`server.py` is clean async Python and it would be tidier to have one language.
+Resist it. The core is the Lua plus the bridge; `dfk` is a 973-line dispatcher
+whose value is the accumulated hard-won behaviour in its comments (`run`'s
+"report the time that PASSED, not the time that was asked for"; `cancel`'s
+refusal to free a holderless job). A rewrite re-litigates every one of those and
+is a second project. Bake bash into the image and call it as a subprocess, the
+same way `dfhack.py` already calls `dfhack-run`.
+
+### 2.6 `chronicle-server.py` does not port; `/command`'s discipline does
+
+1,089 lines of narrative web view, and Sky Fortress has its own UI. But three
+properties of its `/command` endpoint are executive and were each learned from a
+failure:
+
+- **Check-and-spawn under one lock.** Threaded server, two clicks a second apart
+  both pass a bare check. `server.py` is async rather than threaded, so this is
+  an `asyncio.Lock` — but it still has to cover both.
+- **A turn survives a restart of its parent.** `KillMode=process` on the unit
+  exists because every `systemctl restart chronicle` — i.e. every edit — would
+  otherwise SIGTERM a running turn. The container analogue is that a redeploy
+  mid-turn is a *guaranteed* kill, and the README already says press Save now
+  before deploying. A turn needs the same warning or the same protection.
+- **`=== exit N ===` in the log.** Without it a failed turn is invisible: the
+  agent exits non-zero and writes nothing the player can see.
+
+Note `run_in_progress()` matches on the **first two argv entries**, never the
+whole command line — the wide match once found the very shell that was asking.
+Same bug family as `pkill -f` killing its caller.
+
+### 2.7 `PLAYMODE.md` splits; the doctrine comes too
+
+168 lines mixing executive rules with voice. The executive half — verify the
+outcome not the acknowledgement, a failed write is fatal, name the subject in
+every number, scope every total, silence is a failure, surface invisible
+blockers — is core and should land as a doc in this repo. It is the same table
+`BUILDER.md` opens with, and it is the single most valuable artefact in the
+harness. The voice half stays at `/opt`.
+
+Also core, and easy to lose because it reads like a note: **a manager work order
+with no `material_category` never produces an item** in 53.16
+(`RESEARCH-pi-resources.md`, reproduced on a test instance). And **every job in
+53.16 reports `order_id = -1`**, so order progress is only answerable by reading
+`amount_left`, letting days pass, and reading it again.
+
+---
+
+## 3. Inventory
+
+Disposition: **port** as-is · **adapt** · **leave** at /opt · **defer**.
+
+### Bridge and dispatcher
+
+| component | lines | disp. | note |
+|---|---|---|---|
+| `lib/dfeval` + `cl/e.lua` | 33 | port | file-based bridge; less load-bearing here since `dfhack.py` already execs argv without a shell, but keep for parity |
+| `lib/lib_screen.lua`, `lib_click.lua`, `dfscreen` | 55 | adapt | needs `xdotool` in image (D4) |
+| `dfkit/util.lua` | 189 | adapt | `fortpath()` degenerates to a constant (§2.1) |
+| `dfk` | 973 | adapt | **27 lines** carry host assumptions: 12× `/opt/dfkit`, 9× `.active`, 3× `systemctl`, 3× `/opt/forts`, 2× `/opt/dwarf-fortress`, 1× `/home/dwarf`. The path rewrites dominate: DF is at `/opt/df` here, not `/opt/dwarf-fortress` |
+| `dfhack-config/blueprints/*.csv` | 42 files, 20 `dfkit_*` | port | **P0 dependency** — `dfk dig home` is `quickfort run dfkit_home.csv` (`dfk:802`). Must live where stock quickfort looks, and be root-owned (§2.4) |
+
+### Struct-path Lua — ports essentially clean
+
+| component | lines | disp. |
+|---|---|---|
+| `status` `look` `where` `events` `dwarves` `tick` `materials` | 225 | port |
+| `dossier.lua` | 206 | port |
+| `delta.lua` | 145 | port — but see state-archiving (§2.2) |
+| `jobcancel.lua` | 124 | port — the anti-SIGSEGV path; do not simplify |
+| `jobaudit.lua` | 122 | port |
+| `jobwatch.lua` | 73 | port |
+| `findspot.lua` | 70 | port |
+| `chop.lua` | 61 | port |
+| `stuck.lua` | 54 | port |
+| `sitecheck.lua` `istrading.lua` | 16 | port |
+| `screendump.lua` | 28 | port — already effectively reimplemented in `live_view()` |
+
+### Time and screen
+
+| component | lines | disp. | note |
+|---|---|---|---|
+| `pause.lua` `unpause.lua` | 9 | adapt | agent reads only while a tab is open; owns pause when none is |
+| `fastforward.lua` + `PLAY_FPS` | 6 | **leave** | D2: no in-between speed exists |
+| `dfk run` | ~40 | adapt | becomes *observe*: keeps the jobfeed reporting, drops unpause/FPS/`toplevel`, and reports a player-held menu as a state rather than a failure |
+| `gui.lua` | 325 | port | D4: in v1. Needs `xdotool` in the image + the cursor lock |
+| `guipoke.lua` `toplevel.lua` `mousecal.lua` | 125 | port | same. `toplevel` may no longer be called implicitly by `run` |
+| `trade.lua` `tradeopen.lua` | 129 | port | unblocked by D4 |
+
+### Lifecycle — mostly does not port
+
+| component | lines | disp. | note |
+|---|---|---|---|
+| `embarkstep.lua` `loadstep.lua` `savestate.lua` | 274 | leave | Sky Fortress owns save/restore |
+| `newfort` | 140 | leave | one game per DO |
+| `dfk save/load/saves/embark/fort` | — | leave | superseded by `saves.py` + R2 |
+| `headless-save.lua` | n | leave | `dfhack.py` already does this, with verification |
+| `LIFECYCLE.md` | 147 | leave | except the co-play invariants |
+
+### Discipline and tests
+
+| component | lines | disp. | note |
+|---|---|---|---|
+| `doctor` | 203 | adapt | 19 host-coupled lines; the invariant checks are the point |
+| `selftest` | 517 | adapt | 47 host-coupled lines, most in lifecycle tests that leave with §2.1 |
+| `turn` | 14 | adapt | becomes the `/turn` handler (§2.6) |
+| `pi-play` | 189 | adapt | scratch-dir + search-last logic is core; model routing is config |
+| verification doctrine (`PLAYMODE.md` half, `BUILDER.md` table) | ~120 | **port** | highest-value artefact in the harness |
+| `JOURNAL.md` | 1,523 | reference | do not copy; cite by number |
+
+### Narrative — does not port, with one exception
+
+| component | lines | disp. | note |
+|---|---|---|---|
+| `narrator.ts` | 302 | leave | including `note_intent`, whose only consumer is the narrator's `hint`. Nothing in this scope reads it |
+| `dwarf-voice.ts` | 112 | **split** | `dwarf_dossier` and `dwarf_roster` are executive reads over `dfk dwarf`/`dwarves`; only the voice guidance is narrative. Moot unless D1 lands in-container with `pi` — an agent holding bash already has both verbs |
+| `chronicle-server.py` | 1,089 | leave | §2.6 |
+| `chronicle` verb, `narrative.md`, `playbook` | — | leave | |
+| `wiki-fetch` `wiki-lookup` + cache | 233 | defer | executive (how the game works) but independent; easy later |
+| `brewkeep.lua` | n | defer | standing automation — executive, but decide the policy first |
+| `play` (python driver) | 151 | leave | already superseded, and its allowlist design is documented as wrong |
+
+**Rough totals:** ~1,400 lines of Lua, ~1,100 lines of bash/docs, and 20 dfkit
+blueprints port or adapt. ~2,000 lines are left behind, most of it lifecycle and
+narrative. The adaptation work is concentrated in ~93 host-coupled lines across
+`dfk`, `doctor` and `selftest`, and most of those are path rewrites rather than
+logic changes.
+
+---
+
+## 4. Phases
+
+- **P0 — bridge up, and one spike.** Bake `dfkit/*.lua`, `dfeval`, `cl/e.lua`,
+  the 20 `dfkit_*` blueprints and `dfk` into the image. Invert the chown (§2.4),
+  add `xdotool` and Node, keep search-last. **Spike first: can `xdotool` +
+  `gui.click_here()` drive a DF menu under x11vnc?** D4 puts the screen path in
+  v1, so the answer has to exist before the rest is built around it. Green when
+  `dfk status`, `look`, `dwarves`, `events` return real data from the container's
+  own DF, and one menu click lands.
+- **P1 — state survives a restart.** Add `state/` to `saves.backup()`; extend
+  `test_integration.py` to assert it against a real instance. Green when a
+  container stop/start preserves the anchor and `dfk events` does not re-report
+  history. *This gates everything else — without it the core forgets the fortress.*
+- **P2 — the agent, in-container.** Node + `pi`, key as container env, scratch
+  dir per turn with search-last. Port `pi-play`'s sandboxing; leave its model
+  routing as config.
+- **P3 — `/turn`.** Authenticated endpoint on the Worker, execution in
+  `server.py`, carrying the three properties in §2.6.
+- **P4 — discipline.** `doctor` and the surviving `selftest` tiers, wired into
+  the existing `npm run check` / docker test path. Not last for a reason: it is
+  what stops every phase after it from lying about itself.
+- **P5 — the screen path.** Cursor lock in `server.py`, pause protocol, then
+  `gui` and `trade`. Built last, de-risked first.
+
+P0 and P1 are the port. P2-P3 are the product. P4 is what keeps it honest. P5 is
+the riskiest and the only one whose feasibility is not yet established.
+
+## 5. What this deliberately does not do
+
+- Rewrite `dfk` in Python (§2.5).
+- Bring the chronicle, the narrator, the voice extension's guidance, or
+  `narrative.md`. None of the narrative material, and the executive core genuinely
+  does not depend on any of it — the dependency runs the other way.
+- **Produce narration of any kind.** Stated separately because it is the easy
+  boundary to erode: a turn has to return *something*, and the temptation is to
+  make that something readable. It is not prose. **What a turn returns is a
+  verified change report** — what was designated, what was queued, what the game
+  said became of it, and what did not happen. `dfk`'s existing output is already
+  exactly this and is the format. Whoever builds P3 inherits this line: if the
+  turn output ever needs a voice, that is a different project consuming this one.
+- Reproduce multi-fortress lifecycle. Sky Fortress's single-game model is the
+  better answer here and already has tests.
+- Touch the `/opt` harness. Nothing above requires changing it, and it stays the
+  place where narrative play happens.
+
+## 6. Known unknowns
+
+- **`xdotool` under x11vnc — now on the critical path (D4).** At `/opt`,
+  `xdotool click` does nothing: there is no window manager to deliver button
+  events, so clicks go through `gui.click_here()` while `xdotool` only *aims*.
+  Whether x11vnc changes either half is untested. This is the P0 spike; if it
+  fails, the screen path needs a different aiming mechanism and P5 changes shape.
+- **RPC port enablement — mostly answered, do not go digging.** `BUILDER.md`
+  records that `DFHACK_PORT=5000` must be in the launcher env or DF opens no
+  sockets. That is a property of the `/opt` launcher, which runs `./dfhack`
+  directly; this container runs `./dwarfort` and lets DF load DFHack through
+  `dfhooks_dfhack.ini`, sets no port env, and demonstrably saves through
+  `dfhack-run` in production. Different launch paths, both working. All that is
+  owed here is a first-boot assertion that `dfhack.probe()` succeeds.
+- **Turn cost under co-play at real time.** D2 makes a turn honest but slower:
+  no fast-forward means `dfk run 3` is ~36s of wall clock during which the player
+  is also playing. §2.3 makes that safe; it does not make it *pleasant*. What a
+  turn does with that latency is out of scope here — see §5.
+
+---
+
+## 7. Pass 1 — the first deployable slice
+
+Added after reviewing the UI. Everything here is P0-P3 plus one gap the UI
+question exposed. The screen path is discussed separately below.
+
+**In:**
+
+1. **Image** — invert the chown (§2.4); bake `dfkit/*.lua` (struct-path set),
+   `dfeval`, `cl/e.lua`, the 20 `dfkit_*` blueprints, `dfk`, plus Node and `pi`.
+2. **State in the archive** (§2.2) — `state/` into `saves.backup()`, asserted in
+   `test_integration.py` against a real instance. Still the gate.
+3. **`/turn`** — authenticated at the Worker, executed in `server.py`, carrying
+   the check-and-spawn lock, restart survival, and the `=== exit N ===` marker.
+4. **Park must not fire during a turn** — new, see below.
+5. **Two-tab UI** — live game, agent sessions.
+
+### 7.1 The turn/park collision
+
+`viewer_left()` starts a `PARK_GRACE` countdown, and `park()` proceeds if
+`not self.viewers and self.phase == 'playing'`. An in-flight agent turn is
+invisible to both. So: player closes the tab, ten minutes pass, the container
+saves and shuts down **underneath a running turn**.
+
+The fix is symmetric with the viewer counter already there — a turn is a
+non-viewer reason to stay alive. `cancel_park()` on turn start, re-evaluate on
+turn end, and have `park()` check it under the same lock. Do not simply extend
+the grace period: the turn's length is not known in advance.
+
+This is the container-native form of the `KillMode=process` problem in §2.6. At
+`/opt` a restart killed a turn; here it is the idle timer.
+
+### 7.2 Three hazards in the tab split
+
+**Do not disconnect the VNC socket on tab switch.** `viewer_joined/left` counts
+sockets. If switching to the sessions tab tears down the RFB connection, viewers
+drops to zero and the park countdown starts while the player is still sitting
+there. Hide the pane visually; keep the socket.
+
+**Confirm noVNC re-fits when the pane comes back.** `app.js:62-63` sets
+`scaleViewport = true` and `resizeSession = false`, and registers no resize
+handler of its own — so scaling rests entirely on noVNC's internal observer, and
+whether that fires on a `display:none` → visible transition is untested. A hidden
+pane has zero dimensions, so if it does not fire, the canvas comes back mis-sized.
+Check it before choosing how to hide the pane; `visibility`/`position` hiding
+sidesteps the question if it turns out to matter.
+
+Related and certain: `browser-smoke.mjs` asserts the game fills ≥95% of the
+viewport. It now has to know which tab is showing, or it will either fail or,
+worse, pass against a hidden canvas.
+
+**Polling is the regression risk.** The README records deliberate work to stop a
+forgotten tab pinning a container awake: the page stops polling once nothing can
+change without a click. A sessions tab that polls turn progress reintroduces
+exactly that. The rule that keeps both properties: poll while a turn is actually
+in flight (which *should* hold the container awake, per §7.1), and stop when the
+session list is static, same as today.
+
+### 7.3 What the sessions tab shows
+
+Per §5 there is no narration, so a session is: the instruction given, the
+verified change report, the exit status, and the live tail of `turn.log` while
+one is running. That is `dfk`'s own output plus a marker — no new format, and
+nothing that needs a voice to be readable.
+
+### 7.4 The screen path, and D4
+
+D4 said do not defer it, and this does not defer the *decision*. But its
+feasibility rests on an untested question (§6: `xdotool` under x11vnc), and
+blocking a first deploy on an unknown is how a first deploy stops happening.
+
+Recommended: **the spike runs in pass 1** — it is an afternoon, and it decides
+whether the screen path exists at all. Ship `gui`/`trade` in pass 1 if the spike
+is clean; otherwise pass 1 goes out on the struct path and the screen path is the
+whole of pass 2. Either way nothing is designed around an assumption that has not
+been tested.
+
+---
+
+## 8. Pi sessions as a second session lifecycle
+
+**Settled 10 Sep 2026**, alongside D1-D4. A Pi session is treated like the game
+session: both die on container shutdown, and after the game is loaded the user
+either resumes the old one or starts fresh — with *new session plus carry-forward*
+as the default and resume as an offered choice (§8.2, §8.3).
+
+**The symmetry is right and the sequencing is right.** A Pi session that outlives
+its game is a context holding beliefs about a fortress that is no longer loaded:
+where the entrance is, what was dug, who is alive. That is the same class of
+error as `/opt/forts/.active` disagreeing with the save that is actually
+loaded — which every `dfk` verb refuses on, by design. Tying the two lifecycles
+together closes it structurally rather than by check.
+
+Likewise, no session may start before `dfhack.probe()` reports a fortress
+loaded. Its `fort` field already carries this. A turn that begins against the
+title screen reads an empty world and every answer it gives is true and useless.
+
+### 8.1 Three mechanical consequences
+
+**Pin `--session-dir` explicitly, and archive that directory.** Two halves of one
+change, in this order because the second depends on the first.
+
+`pi` defaults to `$HOME/.pi/agent/sessions/<slug>/`, where the slug is derived
+from the working directory — the live sessions sit under `sessions/--opt--/`.
+In-container the cwd differs, so the slug changes and every prior session is
+silently orphaned: not an error, just an empty resume list. Pin the directory
+instead of inheriting it, and the archive then has one stable path to name.
+
+That pinned path must go into `saves.backup()`. Without it, "resume your session"
+means "resume until the container sleeps" — a promise the UI makes and the
+storage silently breaks. Exactly the hollow-snapshot failure the README already
+caught once. Same argument as `state/` in §2.2; it should ride in the same
+change.
+
+**Prune.** 34 sessions is 12M today and it only grows, and it now rides in every
+snapshot. `pi-play` already keeps the last 20 scratch dirs and drops the rest;
+sessions want the same policy. Not urgent — R2 archives chunk at 16 MiB — but
+monotonic growth in a backup path is worth capping before it is a problem.
+
+### 8.2 The tension worth weighing
+
+`pi-play` deliberately abandoned long-lived sessions, and the reason is recorded:
+at 1,125 messages and ~484k tokens the agent was answering a user message from
+three turns earlier by name, and drifted out of English mid-reply. One session
+per turn was the fix (JOURNAL 57). Offering resume reintroduces exactly the shape
+that rotted.
+
+The variable is the model. That rot was on a cheap one ($0.075/$0.25 per Mtok).
+Resume is reasonable on a large-context model and will reproduce the documented
+failure on a cheap one — so **resumability is a property of the model the image
+ships, not of the feature**. If the cheap model stays, resume should not be the
+default, and the UI should not present it as the safe choice.
+
+### 8.3 What carries continuity instead
+
+At `/opt`, continuity between turns is the chronicle, and §5 excludes it. So the
+question the proposal exposes is real: what does a fresh turn know?
+
+For an executive core, mostly **the game is the memory**. `state/anchor`,
+`dfk look`, `dfk events`, `dfk status` and the jobfeed are read out of live
+structs and are strictly better evidence than a transcript of what an agent
+believed. A fresh session is not amnesiac about the fortress.
+
+It is amnesiac about two things the structs genuinely do not hold: **what the
+player asked for**, and **what was already tried and failed**. Those are the only
+real gap — and the sessions tab (§7.3) already collects them in executive form:
+instruction, verified change report, exit status. Feeding the last few of those
+into a fresh turn is the same move `pi-play` makes with the chronicle today,
+without prose and without carrying a rotting context.
+
+**Decided:** lifecycle symmetry in full; *new session with carry-forward* is the
+default; resume is offered, not obvious. The session directory is archived either
+way — a resume option backed by ephemeral disk is worse than no resume option.
