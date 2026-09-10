@@ -444,7 +444,14 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.directory = pathlib.Path(tempfile.mkdtemp())
         self.play = self.directory / 'play'
-        self.play.write_text('#!/bin/sh\necho "designated 40 tiles"\nexit 0\n')
+        # It copies the pin out as it runs, which is the only moment the claim
+        # can be observed from outside: the pin is written before the turn
+        # spawns and removed when it ends, so a test that looks before or after
+        # sees nothing either way. This is the turn script's own view of which
+        # fortress it belongs to, taken with the real file on disk.
+        self.play.write_text(
+            f'#!/bin/sh\ncat {self.directory}/.pin > {self.directory}/pin-seen 2>&1\n'
+            'echo "designated 40 tiles"\nexit 0\n')
         self.play.chmod(0o755)
         self.key = '1-2-3'
         self.probe = mock.AsyncMock(return_value={
@@ -491,6 +498,39 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
         self.assertIn('designated 40 tiles', log)
         self.assertIn('=== exit 0 ===', log)
         self.assertEqual(server.game.turns, 0, 'the fortress was never released')
+
+        # THE PIN, as the turn itself saw it. It names the fortress the record
+        # is filed under and the session that record belongs to, which is the
+        # whole of what `play` and every gated verb inside the turn resolve
+        # through (EXECUTIVE-CORE.md 11.6).
+        seen = (self.directory / 'pin-seen').read_text()
+        self.assertIn(f'key={self.key}', seen)
+        self.assertIn(f'session={session}', seen)
+        # ...and it is gone now. A pin that outlives its turn refuses every
+        # gated verb on a fortress nothing is wrong with. Polled, because
+        # turn_finished() is the last thing run_turn() does and the record this
+        # test waited for is written just before it.
+        for _ in range(100):
+            if not server.pin_path().exists():
+                break
+            await asyncio.sleep(0.05)
+        self.assertFalse(server.pin_path().exists(), 'the turn left its pin behind')
+
+    async def test_a_pin_that_came_back_from_a_backup_is_cleared_at_boot(self):
+        """Every healthy snapshot contains one, and it must not survive the restore.
+
+        save_after_turn() runs while the turn is still held, so the pin is on
+        disk in EVERY post-turn backup -- this is the normal contents of a good
+        archive, not the residue of a crash. Restore one into a fresh container
+        and the harness starts life believing a turn owns a fortress; nothing
+        would ever clear it, and every gated verb would refuse for the life of
+        the container. Driven through restore_game(), the real boot path.
+        """
+        server.write_pin('9-9-9', 'a-turn-that-ended-in-another-container')
+        with mock.patch.object(server.saves, 'restore', mock.AsyncMock(return_value=None)):
+            await server.restore_game()
+        self.assertFalse(server.pin_path().exists(),
+                         'a restored pin outlived the container that wrote it')
 
     async def test_the_turn_list_says_why_it_is_empty_with_no_fortress(self):
         self.probe.return_value = {**self.probe.return_value, 'identity': None}

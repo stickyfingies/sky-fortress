@@ -92,6 +92,27 @@ else
     FORTDIR=''
     warn "no fortress loaded, so no fortress directory to check"
 fi
+# A PIN THAT OUTLIVED ITS TURN. The server writes forts/.pin when it hands the
+# fortress to a turn and removes it when the turn ends, and every gated verb
+# reads it: with one left behind, the whole harness refuses to act on the
+# fortress that IS loaded and says a turn owns it. Same shape as the screen lock
+# below -- state whose only remover is the thing that died -- and the same cost
+# if it is missed, so it is asked here rather than discovered a turn later.
+if [ -e "$HARNESS/.pin" ]; then
+    pinned=$(sed -n 's/^key=//p' "$HARNESS/.pin" | head -1)
+    session=$(sed -n 's/^session=//p' "$HARNESS/.pin" | head -1)
+    turns=$(server_field turns)
+    if [ "$turns" = "0" ]; then
+        bad "a turn pin ($session, fortress $pinned) is on disk and the server says NO turn is running"
+        echo "        every gated verb refuses this fortress until it goes: rm $HARNESS/.pin"
+    elif [ -n "$turns" ]; then
+        ok "a turn is running and pinned to $pinned ($session)"
+    else
+        warn "a pin ($session, fortress $pinned) is on disk and no server is answering to say whether a turn holds it"
+    fi
+else
+    ok "no turn pin is left behind"
+fi
 # THE restore-shaped failure, checked by writing rather than by stat. A mode
 # that looks right and a write that fails are the same picture from outside.
 for who in dwarf agent; do

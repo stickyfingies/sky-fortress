@@ -358,6 +358,11 @@ build_spec() {
 site_key_from() {
     printf '%s\n' "$1" | sed -n 's/.*SITE-OK \([0-9-]*\).*/\1/p' | head -1
 }
+# A turn's pin is enforced on the far side of this call, not here: `sitecheck`
+# consults it before it answers at all, so a turn whose fortress the player has
+# left comes back as a DFKIT-ERROR rather than as SITE-OK or SITE-NOFORT, and
+# falls into the catch-all below (EXECUTIVE-CORE.md 11.6). One place decides
+# which fortress may be acted on, and it is the one holding the game.
 require_site() {
     local out
     out=$(run_lua dfkit/sitecheck 2>&1)
@@ -380,6 +385,15 @@ require_site() {
 # reachable through `raw` and through dfhack-run itself (11.5). What it WOULD
 # do is make the title screen undrivable, and driving it is how the screen lock
 # is tested at all.
+#
+# THAT EXEMPTION NOW HAS A CONDITION, and it is not enforced here either --
+# `sitecheck` answers with an error rather than SITE-NOFORT when a turn is
+# pinned to a fortress that is no longer loaded, so the catch-all below refuses.
+# The reason is 11.4: with a turn running, the title screen is not a harmless
+# place. Its controls LOAD FORTRESSES, so a press there is the switch itself,
+# performed by the harness -- the one thing the design says the harness must
+# never do. With no turn pinned there is nothing to protect and the exemption
+# stands exactly as described above.
 require_site_or_none() {
     local out
     out=$(run_lua dfkit/sitecheck 2>&1)

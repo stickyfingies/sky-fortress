@@ -21,6 +21,39 @@ function site_key(id)
     return string.format('%d-%d-%d', id.id1, id.id2, id.site)
 end
 
+-- The TURN'S PIN: which fortress a running turn claimed, if one is running.
+--
+-- It exists because step 4 took the wrong-fortress check's teeth out. The
+-- binding in `site` used to answer "is the loaded game the fortress this
+-- harness state belongs to" -- but the state directory is now KEYED by the
+-- loaded game's identity, so bound and live agree by construction and the
+-- comparison has become a checksum on a file (EXECUTIVE-CORE.md 11.6). The pin
+-- is what gives the gate something real to compare against again: the server
+-- writes it when a turn is claimed and removes it when the turn ends, and it
+-- names a fortress that does NOT move when the player changes fortresses. A
+-- switch mid-turn -- the 11.5 window -- is visible here and nowhere else.
+--
+-- One per container rather than one per fortress: one DF process holds at most
+-- one active fortress, so at most one turn can be running against one. It is
+-- deliberately at the shared root, where a caller with no fortress loaded can
+-- still find it -- which is exactly the case it has to answer.
+function pin_path()
+    return harness_root() .. '/.pin'
+end
+
+function read_pin()
+    local f = io.open(pin_path(), 'r')
+    if not f then return nil end
+    local pin = {}
+    for line in f:lines() do
+        local k, v = line:match('^(%w+)=(.*)$')
+        if k then pin[k] = v end
+    end
+    f:close()
+    if not pin.key or pin.key == '' then return nil end
+    return pin
+end
+
 -- Where THIS fortress keeps its own data.
 --
 -- At /opt this resolved through /opt/forts/.active, the one record of which of
@@ -45,6 +78,20 @@ end
 -- like one.
 function fortpath(rel)
     local id = site_identity()
+    -- Defensive, and it should never fire: check_site() refuses this exact
+    -- disagreement with a sentence a person can act on, and every caller here
+    -- is behind it. Reaching this means a writer got past the gate, so it dies
+    -- rather than resolving -- to EITHER fortress. The turn's directory would
+    -- be the wrong one to write a switched-to fortress's state into, and the
+    -- live one would be the wrong place to file the turn.
+    local pin = read_pin()
+    if pin and (not id or site_key(id) ~= pin.key) then
+        qerror(string.format(
+            'fortpath() while turn %s is pinned to fortress %s and the game has ' ..
+            '%s: refusing to resolve a path for either. The gate above this ' ..
+            'should have refused already; reaching here is a missing gate.',
+            pin.session or '?', pin.key, id and site_key(id) or 'no fortress loaded'))
+    end
     if not id then
         qerror('fortpath() with no fortress loaded: there is no fortress ' ..
                'directory to resolve. This is a missing gate, not a missing file.')
@@ -177,6 +224,24 @@ end
 -- answer is knowable.
 function check_site()
     local live = site_identity()
+    -- THE PIN FIRST, and before fortpath(), which qerrors on this same
+    -- disagreement and would kill the script before the sentence below could
+    -- be printed. Before the map check too, in both callers: with a turn
+    -- pinned, "no fortress is loaded" is the wrong thing to say -- the
+    -- fortress the TURN is on has left, and reporting an empty game sends
+    -- whoever reads it looking for a crash instead of for the switch.
+    local pin = read_pin()
+    if pin and (not live or site_key(live) ~= pin.key) then
+        print(string.format(
+            'DFKIT-ERROR: the fortress this turn belongs to is not the one ' ..
+            'loaded. Turn %s began on fortress %s; the game now has %s. A turn ' ..
+            'cannot follow the player across a switch: acting now would read one ' ..
+            'fortress and write this turn into the other\'s files. Nothing was ' ..
+            'done. The turn ends here; the fortress the player chose is unharmed.',
+            pin.session or '?', pin.key,
+            live and site_key(live) or 'no fortress loaded at all'))
+        return false
+    end
     if not live then return true end          -- nothing loaded; not our problem
     local path = fortpath('site')
     local bound = read_binding(path)
@@ -205,11 +270,15 @@ function check_site()
 end
 
 function require_fort()
+    -- check_site() BEFORE the map check, for the reason given inside it: with a
+    -- turn pinned to a fortress that has left, this used to answer "no fortress
+    -- is loaded", which is true of the game and useless about the turn. With no
+    -- pin the new branch is silent and this reads exactly as it always did.
+    if not check_site() then return false end
     if not dfhack.isMapLoaded() or not dfhack.world.isFortressMode() then
         print('DFKIT-ERROR: no fortress is loaded')
         return false
     end
-    if not check_site() then return false end
     return true
 end
 

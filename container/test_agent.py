@@ -170,11 +170,18 @@ def main():
                     f'for i in $(seq -w 1 25); do '
                     f'  touch {sessions}/seed-$i.jsonl; mkdir -p {scratch}/seed-$i; done')
 
-    # PLAY_FORT, because there is no game in this container to ask which fortress
-    # is loaded -- and because the same env_keep that carries it is what the
-    # check below actually measures.
+    # A PIN, because there is no game in this container to ask which fortress is
+    # loaded -- and written the way the server writes it, as `dwarf` under umask
+    # 002, rather than handed to the script some other way. It used to be
+    # PLAY_FORT in the environment; that was a second copy of a fact the server
+    # already writes here, so the environment variable is gone and this is now
+    # the only way to tell a turn which fortress it belongs to
+    # (EXECUTIVE-CORE.md 11.6).
+    pin = harness / '.pin'
+    run_as('dwarf', f"umask 002; printf 'key=1-2-3\\nsession=probe\\n' > {pin}")
+    check('the pin the server would write is readable by the turn user',
+          run_as('agent', f'cat {pin}').returncode == 0, str(pin))
     result = run_as('dwarf', 'OPENROUTER_KEYFILE=/opt/df/secrets/definitely-absent '
-                             'PLAY_FORT=1-2-3 '
                              '/app/dfkit/play "dig us a dining hall"')
     check('a turn with no key fails', result.returncode != 0, f'rc={result.returncode}')
     check('a turn with no key says the turn did not run',
@@ -197,9 +204,10 @@ def main():
     check('pruning did not reach into another fortress',
           (other / 'sessions').is_dir(), str(other))
 
-    # A turn with no fortress and no override must stop, and say which of the
-    # two reasons it stopped for. Before this it would have run against
-    # whichever directory the flat layout handed it.
+    # A turn with no fortress and no pin must stop, and say which of the two
+    # reasons it stopped for. Before this it would have run against whichever
+    # directory the flat layout handed it.
+    pin.unlink(missing_ok=True)
     result = run_as('dwarf', 'OPENROUTER_KEYFILE=/opt/df/secrets/definitely-absent '
                              '/app/dfkit/play "dig us a dining hall"')
     check('a turn with no fortress refuses, and not for want of a key',

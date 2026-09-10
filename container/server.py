@@ -69,6 +69,42 @@ def fort_key(identity):
 
 def turns_dir(key):
     return HARNESS / 'forts' / key / 'turns'
+
+
+# THE PIN: which fortress a running turn claimed.
+#
+# Step 4 gave every fortress its own directory, keyed by the identity the loaded
+# game reports -- which had a cost nobody asked for. The wrong-fortress check
+# used to compare a bound identity against the live one; now the directory is
+# NAMED by the live one, so the two agree by construction and the check has
+# become a checksum on a file. The pin is what gives it something real to
+# compare against again: a name that does not move when the PLAYER moves
+# (EXECUTIVE-CORE.md 11.5, 11.6).
+#
+# A function and not a module constant, for the same reason turns_dir() is one:
+# HARNESS is what a test points somewhere else, and a constant computed at
+# import would keep naming the real container's harness directory.
+def pin_path():
+    return HARNESS / '.pin'
+
+
+def write_pin(key, session):
+    """Claim the fortress for this turn, on disk, where the other users can see it.
+
+    Read by `play` (as `agent`) and by every gated verb inside the turn (as
+    `dwarf`, through util.read_pin) -- which is why it is a file at the shared
+    root and not a variable in this process. The server's umask is 002, set in
+    launch(), so what lands here is group-writable and both principals can read
+    it.
+    """
+    path = pin_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'key={key}\nsession={session}\n'
+                    f'started={datetime.now(timezone.utc).isoformat()}\n')
+
+
+def clear_pin():
+    pin_path().unlink(missing_ok=True)
 # Keep the last N turn records. Same bound, same reason as the turn script's own
 # housekeeping: everything here rides in every R2 snapshot.
 KEEP_TURNS = 20
@@ -372,6 +408,12 @@ class Game:
                 print('screen: released a lock the turn left behind', flush=True)
         async with self.lock:
             self.turns = max(0, self.turns - 1)
+            # Under the lock, so the pin's lifetime on disk is exactly the
+            # claim's lifetime in here. A pin that outlives its turn refuses
+            # every gated verb for the rest of the container's life, on a
+            # fortress nothing is wrong with -- the screen lock's failure in
+            # another file, which is why `doctor` looks for this one too.
+            clear_pin()
             self.maybe_park()
 
     def maybe_park(self):
@@ -521,11 +563,12 @@ async def run_turn(key, session, instruction):
                 turn = await asyncio.create_subprocess_exec(
                     PLAY, instruction, cwd=saves.ROOT,
                     # The turn script names its own session directory from this,
-                    # so the transcript and the record here share one id -- and
-                    # PLAY_FORT hands it the SAME fortress this record is filed
-                    # under, rather than letting it ask the game a second time
-                    # and get a different answer.
-                    env={**os.environ, 'PLAY_SESSION': session, 'PLAY_FORT': key},
+                    # so the transcript and the record here share one id. WHICH
+                    # fortress it writes that directory under is not passed here
+                    # at all: it reads the pin, which names the same fortress
+                    # this record is filed under. One copy of that fact rather
+                    # than two that can disagree.
+                    env={**os.environ, 'PLAY_SESSION': session},
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             except OSError as error:
                 # The turn never started. Say so in the log rather than leaving a
@@ -611,6 +654,13 @@ async def restore_game():
         # After the restore, so it also catches a record that came back from R2
         # describing a turn the PREVIOUS container died under.
         sweep_turns()
+        # And the pin, unconditionally -- not only when a container died mid
+        # turn. save_after_turn() runs while the turn is still HELD, so every
+        # post-turn snapshot contains a pin by construction: a pin in a backup
+        # is the normal contents of a healthy backup, and restoring one would
+        # hand the new container a turn that does not exist and a fortress
+        # every gated verb refuses to touch.
+        clear_pin()
         game.phase = 'ready'
     except Exception as error:
         game.phase = 'restore-failed'
@@ -755,6 +805,17 @@ async def start_turn(request):
         session = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         while (turns_dir(key) / f'{session}.json').exists():
             session += 'a'   # same second as a previous turn; never overwrite one
+        # PIN THE FORTRESS BEFORE THE TURN EXISTS. Everything downstream -- the
+        # turn script's session directory, every gated verb it runs -- resolves
+        # through this file instead of asking the game a second time, so a
+        # player who switches fortresses mid-turn moves the game and not the
+        # turn's paperwork, and the gates refuse rather than writing this turn
+        # into the fortress that arrived (EXECUTIVE-CORE.md 11.5).
+        #
+        # There is a gap between the claim above and this line. It is harmless
+        # by construction: nothing reads the pin until the turn spawns, which
+        # is the next statement, and the claim already refuses a second turn.
+        write_pin(key, session)
         asyncio.create_task(run_turn(key, session, instruction))
     except Exception:
         await game.turn_finished()

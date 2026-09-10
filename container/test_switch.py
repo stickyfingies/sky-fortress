@@ -55,6 +55,10 @@ LEAVE = 'Save and return to title menu'
 # whether every switch grows the snapshot for ever.
 IN_PLACE = 'Save to this timeline'
 BRANCH = 'Save to new folder (same timeline)'
+# The session id the forged pin carries. Distinctive on purpose: the refusal has
+# to NAME the turn, and a check for a generic string would pass on a message
+# that named nothing.
+PIN_SESSION = '20260101T000000Z-switchtest'
 fails = []
 
 
@@ -227,6 +231,29 @@ async def main():
               == tuple(before),
           f'{probed} vs {before}')
 
+    # THE TURN'S PIN, written the way the server writes it when it claims the
+    # fortress for a turn, and written BEFORE the switch rather than after it.
+    #
+    # This is the measurement step 5 exists for. Every other check on the
+    # wrong-fortress gate forges a file: 7a below rewrites `site` and watches
+    # the comparison refuse, which measures the comparison and nothing about
+    # the world. The pin is different, because after step 4 the state directory
+    # is KEYED by the loaded fortress -- bound and live agree by construction,
+    # and a check that cannot fail is worth nothing (EXECUTIVE-CORE.md 11.6).
+    # The pin names a fortress that does not move when the player moves, so
+    # what follows measures the gate against a GENUINE state change: the same
+    # save, the same process, the player's own key presses, and a fortress that
+    # really has left.
+    key = '-'.join(before[:3]) if before else '?'
+    root = Path(os.environ.get('DFK_HARNESS') or f'{saves.ROOT}/harness')
+    pin = root / '.pin'
+    pin.write_text(f'key={key}\nsession={PIN_SESSION}\nstarted=now\n')
+    check('a verb still acts on the fortress the turn is pinned to',
+          'SITE-OK' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+    hovered = dfk('gui', 'hover', '1', '1')
+    check('and a press into the pinned fortress is still allowed',
+          'hovering cell' in hovered, hovered.strip().splitlines()[-1:] or ['(silence)'])
+
     # 1. THE PLAYER'S OWN KEY. Not simulateInput: DF ignores fed interface keys
     #    in fortress mode, which is the whole reason this was thought impossible.
     check('xdotool reached DF\'s window', press_escape())
@@ -258,6 +285,37 @@ async def main():
     focus = await wait_focus(r'^title/')
     check('DF reaches the title screen', focus is not None, str(focus))
     check('DF did not restart to get there', df.poll() is None, f'pid {df.pid}')
+    # THE PIN, against a fortress that really has gone. Nothing here is forged:
+    # the pin was written while that fortress was loaded, and the player has
+    # since left it by their own key presses.
+    pinned = dfhack.strip(await dfhack.run('dfkit/sitecheck'))
+    check('the gate refuses when the fortress a turn was pinned to has left',
+          'SITE-OK' not in pinned and 'SITE-NOFORT' not in pinned
+          and 'DFKIT-ERROR' in pinned, pinned.strip().splitlines()[-1:] or ['(silence)'])
+    # WHICH turn, and WHICH fortress. "No fortress is loaded" is the answer this
+    # would give without the pin, and it is true of the game and useless about
+    # the turn -- it sends whoever reads it looking for a crash instead of for
+    # the switch.
+    check('the refusal names the turn and the fortress it began on',
+          PIN_SESSION in pinned and key in pinned, pinned.strip()[-160:])
+    stopped = dfhack.strip(await dfhack.run('dfkit/where'))
+    check('a gated verb inside the turn stops rather than resolving a path',
+          'this turn belongs to' in stopped,
+          stopped.strip().splitlines()[-1:] or ['(silence)'])
+    # And the interface exemption, which now has a condition. A press at the
+    # title screen is normally allowed -- there is no map to change and no
+    # fortpath to resolve. With a turn pinned it is not, because the controls
+    # ON that screen load fortresses: a press here would be the harness
+    # performing the switch, which is the one thing 11.4 says it must not do.
+    blocked = dfk('gui', 'hover', '1', '1')
+    check('a press at the title screen is refused while a turn is pinned',
+          'hovering cell' not in blocked and 'this turn belongs to' in blocked,
+          blocked.strip().splitlines()[-1:] or ['(silence)'])
+    pin.unlink()
+    allowed = dfk('gui', 'hover', '1', '1')
+    check('and with the pin gone the title-screen exemption is back',
+          'hovering cell' in allowed, allowed.strip().splitlines()[-1:] or ['(silence)'])
+
     check('no fortress is loaded now',
           'SITE-NOFORT' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
     # The negative half of the check above, and the one the UI depends on: at
@@ -313,8 +371,6 @@ async def main():
     # directory KEYED by this identity records a different one", which is
     # corruption rather than a switch. It is still the only way to run
     # check_site()'s mismatch branch without a second save.
-    key = '-'.join(before[:3]) if before else '?'
-    root = Path(os.environ.get('DFK_HARNESS') or f'{saves.ROOT}/harness')
     site = root / 'forts' / key / 'site'
     kept = site.read_text() if site.is_file() else None
     check('the harness wrote down which fortress it is bound to', kept is not None,

@@ -1792,7 +1792,13 @@ naming both fortresses:
     PASS  a gui press refuses the WRONG fortress even though it allows none
     PASS  putting the binding back restores SITE-OK
 
-Be precise about what that is worth: it measures the **comparison**, not a
+**The pin is measured against a real switch, and that is a different kind of
+evidence.** `test_switch.py` now writes one the way the server does, *before*
+leaving the fortress, so the four refusals among 11.6's seven step-5 checks are
+against a fortress that has genuinely gone. It is the only check on this gate
+that does not rest on a file this repo forged.
+
+Be precise about what the FORGE is worth: it measures the **comparison**, not a
 genuinely different fortress. Every switch measured so far returns to the *same*
 fortress, because leaving forks the save folder within one timeline and
 `sitecheck` still says `SITE-OK` across it (§11.3). Nothing has yet loaded a
@@ -1831,9 +1837,10 @@ consequences worth writing down before anyone starts:
   is left **fatal** rather than falling back to a nameless probe — the marker
   never prints and `probe()` raises — because a save loop that quietly stops
   knowing which fortress it is saving is the failure this section is about.
-- The bash side still wants `DFK_HARNESS`/`PLAY_FORT` for tests, and those cross
-  `sudo -u agent` in `play`. That means the sudoers `env_keep` in the Dockerfile,
-  not `--preserve-env` — for the reason already recorded in `play`: preserving on
+- The bash side still wants `DFK_HARNESS` for tests, and it crosses
+  `sudo -u agent` in `play`. (`PLAY_FORT` used to cross with it; the pin
+  replaced it, so the `env_keep` list is one name shorter.) That means the
+  sudoers `env_keep` in the Dockerfile, not `--preserve-env` — for the reason already recorded in `play`: preserving on
   the command line needs the `SETENV` tag, which would let the caller put *any*
   variable into the agent's environment.
 - With no pin present — a verb run by hand, a test, a player-driven session with
@@ -1972,6 +1979,122 @@ directories mean a mid-turn switch now silently resolves into *another
 fortress's* directory, where before it resolved into the one shared one. Step 5
 -- the pin -- closes it. Land them together; `main` between the two is not a
 deployable SHA.
+
+**Done (step 5.) -- the pin.** With this, 1. and 2. are closed and so is every
+item in this list: 6. was step 0, 3./4./5. landed with step 4, and the two
+halves named above are both here.
+
+**Step 4 turned the wrong-fortress gate into a checksum, and the pin is what
+gives it something real to compare against.** `check_site()` compares the
+binding in `site` against the loaded game -- but that file now lives in a
+directory *keyed by* the loaded game's identity, so bound and live agree by
+construction and the mismatch branch is reachable in production only by a
+corrupted file. The pin is a name that does not move when the player moves.
+
+**Where it lives and what it says.** `harness/.pin`, at the shared root and not
+under a fortress: one DF process holds at most one active fortress, so at most
+one turn can be running against one -- and the file has to be findable by a
+caller with *no* fortress loaded, which is exactly the case it exists to answer.
+`key=`, `session=`, `started=`, in the same flat `k=v` as `site`.
+
+**The server writes it after the claim.** It cannot go inside `turn_started()`:
+step 4 moved `identify()` below the claim, so the key is not known there.
+`turn_finished()` removes it under the same lock that releases the claim, so the
+pin's lifetime on disk is the claim's lifetime in the process. The gap between
+the claim and the write is harmless by construction -- nothing reads the pin
+until the turn spawns, which is the next statement.
+
+**And it is cleared at boot unconditionally, which is not a crash-only fix.**
+`save_after_turn()` runs while the turn is still held, so *every healthy
+post-turn snapshot contains a pin*. A restore brings it back, and nothing else
+would ever remove it: the container would start life believing a turn owned a
+fortress and refuse every gated verb for the rest of its life. It is cleared
+beside `sweep_turns()`, in the same boot path, for the same reason.
+
+**Both callers ask the pin first.** `check_site()` consults it ahead of
+`fortpath()`, which `qerror`s on the same disagreement and would kill the script
+before the sentence could be printed -- and ahead of the map check, because with
+a turn pinned "no fortress is loaded" is true of the game and useless about the
+turn: it sends whoever reads it looking for a crash instead of for the switch. A
+*nil* live identity is a mismatch here, not an exemption. `fortpath()` keeps its
+own check as a defensive `qerror` that resolves neither fortress; reaching it
+means a writer got past the gate.
+
+**The title-screen exemption now has a condition.** `require_site_or_none` lets
+a press through with no fortress loaded, because there is no map to change and
+no path to resolve (11.5). With a turn pinned that stops being true: the
+controls *on that screen load fortresses*, so a press there is the switch
+itself, performed by the harness -- §11.4's one prohibition. With no pin the
+exemption stands exactly as described.
+
+**`PLAY_FORT` is gone.** It was a second copy of a fact the server writes to the
+pin in the same breath, and two copies of one fact can disagree while one
+cannot. Removed from `play`, from `run_turn()`'s environment and from the
+sudoers `env_keep`. `play` reads the pin, and asks the game only when there is
+no pin at all -- which means no turn was claimed and a person is running the
+script by hand.
+
+**Item 2's wrong-fortress refusal closes by the pin rather than by a check in
+`start_turn()`.** The pin is *created* there, so there is no wrong fortress to
+refuse yet, and a pre-existing pin would mean a running turn -- which the claim
+already refuses as "a turn is already running". The refusal belongs where the
+writing happens: at verb time, inside the turn.
+
+**The discriminating measurement, and it needed no second fixture.** Every
+earlier check on this gate forged a file and so measured the comparison.
+`test_switch` now writes a pin the way the server writes one, *before* the
+switch, and then does the real thing: the player's own Escape, the real cursor
+on DF's own "Save and return to title menu", the same process throughout. At the
+title screen the fortress the turn was pinned to really has gone, and nothing
+about that state is forged:
+
+    PASS  a verb still acts on the fortress the turn is pinned to
+    PASS  and a press into the pinned fortress is still allowed
+    PASS  the gate refuses when the fortress a turn was pinned to has left
+    PASS  the refusal names the turn and the fortress it began on
+    PASS  a gated verb inside the turn stops rather than resolving a path
+    PASS  a press at the title screen is refused while a turn is pinned
+    PASS  and with the pin gone the title-screen exemption is back
+
+What the harness says when it refuses is the whole of what the pin buys, so it
+is worth quoting once in full:
+
+    DFKIT-ERROR: the fortress this turn belongs to is not the one loaded.
+    Turn 20260101T000000Z-switchtest began on fortress 656510743-1242756465-247;
+    the game now has no fortress loaded at all. A turn cannot follow the player
+    across a switch: acting now would read one fortress and write this turn into
+    the other's files. Nothing was done. The turn ends here; the fortress the
+    player chose is unharmed.
+
+That is the first check on this gate that measures a genuine state change rather
+than a file this repo wrote. **The standing gap is unchanged**: no test has
+loaded a genuinely different `(id1,id2,site)` into a bound container, and that
+still needs a second fixture.
+
+**`doctor` looks for a pin that outlived its turn**, against the server's own
+turn count. Same shape as the screen lock it already checks: state whose only
+remover is the thing that died, invisible from everywhere else, and the whole
+harness refusing a fortress nothing is wrong with.
+
+**Negative controls.** All three fired. Dropping `write_pin()` from `start_turn` fails the tier-1
+round trip on `'key=1-2-3' not found in 'cat: .../.pin: No such file or
+directory'` -- the turn script's own view of the pin, taken while the turn ran.
+Dropping the boot clear fails on `a restored pin outlived the container that
+wrote it`. And making `check_site()` stop reading the pin fails four of the
+seven checks above with exactly the answers the pin exists to replace:
+
+    FAIL  the gate refuses when the fortress a turn was pinned to has left
+          -- ['SITE-NOFORT']
+    FAIL  a gated verb inside the turn stops rather than resolving a path
+          -- ['DFKIT-ERROR: no fortress is loaded']
+    FAIL  a press at the title screen is refused while a turn is pinned
+          -- ['hovering cell 1,1 (pixel 12,18)']
+
+(The fourth failure is the wording check on the first of those, which sees
+`SITE-NOFORT` where the turn's name and fortress should be.) That last line
+above is the one to keep: without the pin the harness reaches into DF's
+own title screen, mid-turn, and moves the cursor over a control that loads
+fortresses.
 
 Known red, deliberately: tier 3's `SMOKE_TURN=1` block drives a turn through the
 UI against a container with no fortress, and now waits for a turn row that will

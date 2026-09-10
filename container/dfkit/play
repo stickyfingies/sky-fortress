@@ -26,14 +26,18 @@ fi
 # carry-forward are all per-fortress now (EXECUTIVE-CORE.md 11.6), so this has
 # to be resolved before any of them is named.
 #
-# PLAY_FORT is the override, and it crosses `sudo -u agent` through the sudoers
-# `env_keep` in the Dockerfile -- never --preserve-env, which needs the SETENV
-# tag and would let the caller put ANY variable into the agent's environment.
-# It is the same capability class as DFK_HARNESS, which already lets the game
-# direct where the agent writes; it exists because the tier-1 tests run this
-# script with no game to ask.
-FORT=${PLAY_FORT:-}
+# THE PIN, which the server writes when it claims the fortress for this turn and
+# removes when the turn ends. Not an environment variable: PLAY_FORT was a
+# second copy of a fact the server wrote in the same breath as the pin, and two
+# copies of one fact can disagree while one cannot -- so it is gone, from here
+# and from the sudoers env_keep that carried it. And not the live game either,
+# which is the point of the file: a player who switches fortresses mid-turn
+# moves the GAME, and this turn's paperwork must not follow them.
+FORT=$(sed -n 's/^key=//p' "$HARNESS/.pin" 2>/dev/null | head -1)
 if [ -z "$FORT" ]; then
+    # No pin means no turn was claimed, so this is a person running the script
+    # by hand. Then the loaded game is the only fortress that could be meant --
+    # and if none is loaded, the message below is the right one.
     FORT=$(cd "$DF" && ./dfhack-run dfkit/sitecheck 2>/dev/null \
            | sed -n 's/.*SITE-OK \([0-9-]*\).*/\1/p' | head -1)
 fi
