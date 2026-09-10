@@ -370,13 +370,13 @@ the riskiest and the only one whose feasibility is not yet established.
   events, so clicks go through `gui.click_here()` while `xdotool` only *aims*.
   Whether x11vnc changes either half is untested. This is the P0 spike; if it
   fails, the screen path needs a different aiming mechanism and P5 changes shape.
-- **RPC port enablement — mostly answered, do not go digging.** `BUILDER.md`
-  records that `DFHACK_PORT=5000` must be in the launcher env or DF opens no
-  sockets. That is a property of the `/opt` launcher, which runs `./dfhack`
-  directly; this container runs `./dwarfort` and lets DF load DFHack through
-  `dfhooks_dfhack.ini`, sets no port env, and demonstrably saves through
-  `dfhack-run` in production. Different launch paths, both working. All that is
-  owed here is a first-boot assertion that `dfhack.probe()` succeeds.
+- ~~RPC port enablement~~ — **closed, verified locally 10 Sep 2026.**
+  `BUILDER.md` records that `DFHACK_PORT=5000` must be in the launcher env or DF
+  opens no sockets; that is a property of the `/opt` launcher, which runs
+  `./dfhack` directly. This container runs `./dwarfort` and lets DF load DFHack
+  through `dfhooks_dfhack.ini`. `test_integration.py` was run against the locally
+  built image and passed, which means `dfhack.probe()` reached DF over RPC with
+  no port env set. The bridge is free here. Nothing further owed.
 - **Turn cost under co-play at real time.** D2 makes a turn honest but slower:
   no fast-forward means `dfk run 3` is ~36s of wall clock during which the player
   is also playing. §2.3 makes that safe; it does not make it *pleasant*. What a
@@ -585,6 +585,26 @@ proxy timed out on this machine, and that `scripts/local-container.py` — a stu
 R2 in a plain Docker run — was used instead. That harness is the right place to
 grow steps 1-4. Extend it to serve the fixture and to do the restore-and-load
 above; leave the Wrangler path for the Worker-level work in step 7.
+
+**Verified working, 10 Sep 2026.** Docker was not installed on this host; it is
+now (`docker.io` 26.1.5 from trixie, `overlay2`, running inside the Proxmox LXC
+without extra configuration). The full loop was exercised end to end:
+
+    docker build -t cloud-fortress:local .                    # both checksums OK
+    docker run --rm cloud-fortress:local python3 /app/test_saves.py   # 6 tests, OK
+    docker run --rm -e SAVE_URL=... -v .../local-container.py:/harness.py:ro \
+      cloud-fortress:local bash -c 'python3 /harness.py & sleep 1; \
+      python3 /app/test_integration.py'                       # ALL CHECKS PASSED
+
+So the rig is real and the only thing missing from it is the fortress — which is
+what §9.2 is for.
+
+**The fixture is built.** `tiristthibam` — a retired fortress in its own world
+(Osaorid), so nothing live depends on it — is packaged at
+`/opt/fixtures/tiristthibam.tar.gz`: 12 MB, 200 files, sha256
+`1ef7e4f77d95ac63909a45a1942f6624078c2e4e7435a7301feafd9878572d30`. It has **not**
+yet been loaded in the container; that needs `loadstep.lua` and `dfkit/gui` in
+the image first, which is roadmap steps 2-3.
 
 `/opt` solves the same problem with a whole second DF instance
 (`dwarf-fortress-test-start`, port 5001, its own `$HOME` and X display). The
