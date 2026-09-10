@@ -73,9 +73,28 @@ async def probe():
     """One round trip for every field the save loop watches."""
     output = await run('lua', '''
 local m = df.global.plotinfo.main
-print(string.format('@@{"paused":%s,"request":%s,"timer":%d,"stage":%d,"map":%s,"fort":%s}',
+-- WHICH fortress, not merely whether one is loaded. The server pins a turn to
+-- an identity and the UI names it; both need this in the same round trip the
+-- save loop already makes (EXECUTIVE-CORE.md 11.5). reqscript failing here is
+-- left fatal on purpose: the marker then never prints and probe() raises,
+-- rather than reporting a fortress with no name to anything downstream.
+local function quote(s)
+    -- A site name comes out of the game's own name generator, so it is not
+    -- trusted to be JSON-safe just because it never has been yet. %q escapes
+    -- the quote and the backslash exactly as JSON wants; the control characters
+    -- it would escape DF's way are flattened first, so the two agree.
+    return string.format('%q', (tostring(s or ''):gsub('%c', ' ')))
+end
+local id = reqscript('dfkit/util').site_identity()
+local identity = 'null'
+if id then
+    identity = string.format('{"id1":%d,"id2":%d,"site":%d,"name":%s,"world":%s}',
+        id.id1, id.id2, id.site, quote(id.name), quote(id.world))
+end
+print(string.format('@@{"paused":%s,"request":%s,"timer":%d,"stage":%d,"map":%s,"fort":%s,"identity":%s}',
     tostring(df.global.pause_state), tostring(m.autosave_request), m.autosave_timer,
-    m.save_progress.stage, tostring(dfhack.isMapLoaded()), tostring(dfhack.world.isFortressMode())))
+    m.save_progress.stage, tostring(dfhack.isMapLoaded()), tostring(dfhack.world.isFortressMode()),
+    identity))
 ''')
     # DF and DFHack both write unrelated noise to stdout, so anchor on a marker.
     match = re.search(r'@@(\{.*\})', strip(output))

@@ -24,6 +24,11 @@ header{flex:0 0 auto;display:flex;align-items:center;gap:12px;min-height:38px;ba
 .mark{color:#c9a869;font-size:15px}
 #phase{font-weight:500;white-space:nowrap}
 #backup{flex:1;min-width:0;color:#8c9b89;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The fortress name outranks the backup clock: on a narrow header the clock
+   goes and the name stays, because the name is what tells the player which
+   of several fortresses they are looking at. */
+#fortress{min-width:0;max-width:14em;color:#c9b98a;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fortress.unknown{color:#c98a8a}
 button{border:1px solid #465243;border-radius:5px;background:#253227;color:#e7e5d6;padding:5px 11px;cursor:pointer;font:12px system-ui}
 button:hover:not(:disabled){background:#374837}
 button:disabled{opacity:.35;cursor:default}
@@ -86,7 +91,7 @@ body.tab-agent #screen{visibility:hidden}
 #error{position:absolute;z-index:3;left:50%;bottom:14px;transform:translateX(-50%);max-width:min(92%,620px);margin:0;padding:9px 14px;border-radius:6px;background:#3a221c;border:1px solid #7d4433;color:#efb29b;font-size:12.5px;line-height:1.5}
 [hidden]{display:none!important}
 /* Narrow: the tabs are navigation and the phase is a label, so the label goes. */
-@media(max-width:560px){#backup{display:none}#phase{display:none}}
+@media(max-width:560px){#backup{display:none}#phase{display:none}#fortress{max-width:9em}}
 
 /* The agent has the screen. A frozen game with no explanation reads as a
    crash, so this says who has it and that the freeze is deliberate. It sits

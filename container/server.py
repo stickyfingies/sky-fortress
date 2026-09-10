@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 
 from aiohttp import web, WSMsgType
 import dfhack
@@ -173,12 +174,51 @@ class Game:
         self.park_task = None
         self.parking = False
         self.turns = 0
+        # WHICH fortress is loaded, as of the last time we asked. Nothing in
+        # this server ever loads one -- the player does, through DF's own title
+        # screen -- so the only way to know is to look, and the only honest way
+        # to report it is to say when we last looked (EXECUTIVE-CORE.md 11.2).
+        self.fortress = None
+        self.fortress_error = None
+        self.fortress_at = 0.0
+
+    IDENTITY_TTL = 5.0
+
+    async def identify(self, force=False):
+        """Refresh `self.fortress` from the game, at most every IDENTITY_TTL.
+
+        Never raises: the status endpoint is what a stuck container is diagnosed
+        WITH, so it must answer even when DFHack will not. A failure clears the
+        identity rather than leaving the last one standing, because a name that
+        outlives the fortress it named is worse than no name.
+        """
+        if self.phase != 'playing':
+            self.fortress, self.fortress_error = None, None
+            return self.fortress
+        now = time.monotonic()
+        if not force and now - self.fortress_at < self.IDENTITY_TTL:
+            return self.fortress
+        self.fortress_at = now
+        try:
+            state = await dfhack.probe()
+        except (dfhack.DFHackError, OSError) as exc:
+            self.fortress, self.fortress_error = None, str(exc)[:200]
+            return self.fortress
+        self.fortress = state.get('identity')
+        self.fortress_error = None
+        return self.fortress
 
     def status(self):
         return {'phase': self.phase, 'lastBackup': self.last_backup,
                 'lastOrigin': self.last_origin, 'error': self.error,
                 'viewers': self.viewers,
                 'turns': self.turns,
+                # Read, never written: `identify()` fills these in and the UI
+                # names the fortress from them. `fortress` null with no
+                # `fortressError` means DF is between fortresses, which is a
+                # real answer and not a failure to get one.
+                'fortress': self.fortress,
+                'fortressError': self.fortress_error,
                 # WHO OWNS THE CLOCK, in one word, decided in one place.
                 #
                 # D2 says real-time or paused with no in-between, and ownership
@@ -566,6 +606,7 @@ async def focus_game():
 
 
 async def status(request):
+    await game.identify()
     return web.json_response({**game.status(), 'screen': screen.status()},
                              headers={'Cache-Control': 'no-store'})
 

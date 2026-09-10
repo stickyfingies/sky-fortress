@@ -362,5 +362,73 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
                          'the record went and its log stayed behind')
 
 
+class WhichFortress(unittest.IsolatedAsyncioTestCase):
+    """`identify()` is what lets the UI name the fortress and, from step 5, what
+    the turn pins itself to. Every one of these is a way for it to lie."""
+
+    def setUp(self):
+        self.game = a_playing_game()
+        self.game.IDENTITY_TTL = 0  # no cache: each test asks a fresh question
+
+    def probe(self, **kwargs):
+        state = {'map': True, 'fort': True, 'paused': True, 'request': False,
+                 'timer': 0, 'stage': 0, 'identity': None}
+        state.update(kwargs)
+        return mock.patch.object(server.dfhack, 'probe',
+                                 mock.AsyncMock(return_value=state))
+
+    async def test_a_loaded_fortress_is_named_in_status(self):
+        who = {'id1': 1, 'id2': 2, 'site': 7, 'name': 'Boatmurdered', 'world': 'Osaorid'}
+        with self.probe(identity=who):
+            await self.game.identify()
+        self.assertEqual(self.game.status()['fortress'], who)
+        self.assertIsNone(self.game.status()['fortressError'])
+
+    async def test_the_title_screen_is_not_an_error(self):
+        """No fortress and a broken bridge must not render the same. The UI
+        tells the player to pick a save in one case and to worry in the other."""
+        with self.probe(map=False, fort=False, identity=None):
+            await self.game.identify()
+        self.assertIsNone(self.game.status()['fortress'])
+        self.assertIsNone(self.game.status()['fortressError'])
+
+    async def test_a_failed_probe_clears_the_name_it_cannot_confirm(self):
+        """The one that matters. A name that outlives the fortress it named is
+        the lying instrument this whole change exists to remove: the player
+        switches, DFHack goes unreachable for a poll, and the header keeps
+        flying the old fortress's name over a game that is not it."""
+        with self.probe(identity={'id1': 1, 'id2': 2, 'site': 7,
+                                  'name': 'Boatmurdered', 'world': 'Osaorid'}):
+            await self.game.identify()
+        self.assertEqual(self.game.status()['fortress']['name'], 'Boatmurdered')
+        with mock.patch.object(server.dfhack, 'probe',
+                               mock.AsyncMock(side_effect=server.dfhack.DFHackError('no socket'))):
+            await self.game.identify()
+        self.assertIsNone(self.game.status()['fortress'])
+        self.assertIn('no socket', self.game.status()['fortressError'])
+
+    async def test_a_game_that_is_not_running_is_never_probed(self):
+        """`identify()` is called on every status poll, and status is what a
+        parked container is diagnosed with. Waking DF to answer it would make
+        the diagnostic the cause of the thing it diagnoses."""
+        self.game.phase = 'parked'
+        asked = mock.AsyncMock(return_value={'map': True, 'fort': True, 'identity': {}})
+        with mock.patch.object(server.dfhack, 'probe', asked):
+            await self.game.identify()
+        asked.assert_not_awaited()
+        self.assertIsNone(self.game.status()['fortress'])
+
+    async def test_the_answer_is_cached_between_polls(self):
+        """Status is polled every couple of seconds by every open tab. One
+        subprocess per tab per poll is a cost nobody would choose deliberately."""
+        self.game.IDENTITY_TTL = 60
+        asked = mock.AsyncMock(return_value={'map': True, 'fort': True, 'identity': None})
+        with mock.patch.object(server.dfhack, 'probe', asked):
+            await self.game.identify()
+            await self.game.identify()
+            await self.game.identify()
+        self.assertEqual(asked.await_count, 1)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

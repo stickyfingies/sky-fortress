@@ -217,6 +217,15 @@ async def main():
     check('the loaded game has an identity', before is not None, str(before))
     check('the harness bound itself to it',
           'SITE-OK' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+    # probe() is the ONE round trip the server makes, and since step 2 it is
+    # also the only way the server can name the fortress. Check it against the
+    # game's own answer rather than against itself.
+    probed = (await dfhack.probe()).get('identity')
+    check('probe names the fortress the game says is loaded',
+          probed is not None and before is not None
+          and (str(probed['id1']), str(probed['id2']), str(probed['site']), probed['name'])
+              == tuple(before),
+          f'{probed} vs {before}')
 
     # 1. THE PLAYER'S OWN KEY. Not simulateInput: DF ignores fed interface keys
     #    in fortress mode, which is the whole reason this was thought impossible.
@@ -251,6 +260,20 @@ async def main():
     check('DF did not restart to get there', df.poll() is None, f'pid {df.pid}')
     check('no fortress is loaded now',
           'SITE-NOFORT' in dfhack.strip(await dfhack.run('dfkit/sitecheck')))
+    # The negative half of the check above, and the one the UI depends on: at
+    # the title screen the server must say "no fortress", not keep flying the
+    # last one's name over an empty game.
+    blank = await dfhack.probe()
+    check('probe reports no fortress at the title screen',
+          blank.get('identity') is None and not blank['fort'], str(blank.get('identity')))
+    # What a verb does in the window BETWEEN two fortresses, which is the window
+    # every switch passes through. It matters to the design of the turn pin
+    # (EXECUTIVE-CORE.md 11.5): if a gated verb refuses here, a turn cannot
+    # survive a switch long enough to write into the wrong fortress's
+    # directory, and the pin is a consistency guarantee rather than a barrier.
+    idle = dfhack.strip(await dfhack.run('dfkit/where'))
+    check('a gated verb refuses in the window between two fortresses',
+          'no fortress is loaded' in idle, idle.strip().splitlines()[-1:] or ['(silence)'])
 
     # 6 & 7. back in, and still the same fortress to the harness.
     folders = sorted(p.name for p in save_root.iterdir() if p.is_dir() and p.name != 'current')

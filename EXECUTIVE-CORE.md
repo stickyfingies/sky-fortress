@@ -1708,6 +1708,40 @@ directory halfway through a turn that has been reading and writing A's — which
 is worse than what it replaces, and is exactly the failure mode this section
 exists to close.
 
+**Who can actually get there, though, is not the player.** Every switch goes
+through the title screen, and in that window `isMapLoaded()` is false, so
+`require_fort()` refuses before any resolver is consulted. That is measured, not
+argued — `test_switch.py` stops at the title screen and runs a gated verb:
+
+    PASS  a gated verb refuses in the window between two fortresses
+          -- ['DFKIT-ERROR: no fortress is loaded']
+
+A player's switch therefore kills the turn while B is still unloaded, and the
+turn is gone before a verb could write into B's directory at all.
+
+The actor that *can* reach the wrong directory is **the agent**, and by design.
+`dfk raw <cmd>` is advertised in `dfk help` on purpose — the whole point of the
+control surface is that it drops to DFHack whenever a verb does not fit — so the
+agent can run `dfkit/loadstep` directly, and, holding the screen lock, can walk
+DF's own options menu with `dfk top` and `dfk gui pick`, which is precisely the
+route `test_switch.py` takes. §11.4's "the agent never switches" is therefore a
+rule the agent *keeps*, not a wall it *meets*, and no gate short of taking `raw`
+away would change that. Taking `raw` away is not on the table; it is the reason
+this harness can do anything a verb has not been written for.
+
+So the pin's job is smaller and more useful than "stop the switch". It gives the
+turn **one** `TURNS`/`SESSIONS`/`state` path for its whole life, and it gives the
+refusal a name to print. A turn that switches under itself then fails at the next
+verb, naming both fortresses, instead of silently splitting its record across
+two directories. That is a consistency guarantee, not a security boundary, and
+it should not be described as one.
+
+One case remains unmeasured, and should stay marked as such until it is: every
+switch measured so far returns to the *same* fortress, because leaving forks the
+save folder within one timeline and `sitecheck` still says `SITE-OK` across it
+(§11.3). Nothing has yet loaded a genuinely different `(id1,id2,site)` in a
+running container and watched the binding refuse.
+
 So the active fortress is sampled **once**, at `turn_started()`, and pinned for
 the turn's lifetime; the resolvers honour the pin; and `check_site()` compares
 the loaded game against *the pin* rather than against whatever is on disk. A
@@ -1727,6 +1761,14 @@ consequences worth writing down before anyone starts:
 - `dfhack.probe()` must return `id1/id2/site/name`, not today's `fort` boolean.
   The server cannot write a pin it has no way to observe, and §11.2's third
   problem — the UI cannot name the fortress — is closed by the same change.
+  **Done (step 2.)** `probe()` carries an `identity` object, or `null` when DF
+  is between fortresses; `Game.identify()` caches it for five seconds and only
+  ever asks a game that is `playing`, so polling `/api/status` cannot wake a
+  parked container; and the header names the fortress. The three states are kept
+  apart deliberately — a name, "no fortress loaded", and "could not ask" are
+  different facts, and the tier-1 check that matters is the one proving a failed
+  probe *clears* the name rather than letting the last fortress's name fly over a
+  game that is no longer it.
 - The bash side still wants `DFK_HARNESS`/`PLAY_FORT` for tests, and those cross
   `sudo -u agent` in `play`. That means the sudoers `env_keep` in the Dockerfile,
   not `--preserve-env` — for the reason already recorded in `play`: preserving on

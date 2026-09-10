@@ -42,6 +42,7 @@ async function update() {
       $('backup').textContent = 'No backup yet';
       $('backup').title = 'Nothing has been saved to R2 for this fortress yet.';
     }
+    showFortress(state);
     fail(state.error || '');
     latest = state;
     $('busy').hidden = !state.turns;
@@ -49,6 +50,31 @@ async function update() {
     syncAsk();
     return state;
   } catch(error) { fail(error.message); return null; }
+}
+
+// WHICH fortress this is. Nothing here can change it: the player picks a
+// fortress through DF's own title screen and the server only reports what it
+// found. The three states are kept apart on purpose -- a named fortress, no
+// fortress loaded, and "we could not ask" are different facts, and collapsing
+// the last two into a blank space is how a broken bridge reads as an empty
+// title screen (EXECUTIVE-CORE.md 11.2).
+function showFortress(state) {
+  const el = $('fortress');
+  if (state.phase !== 'playing') { el.hidden = true; return; }
+  el.hidden = false;
+  if (state.fortress) {
+    el.textContent = state.fortress.name;
+    el.title = `${state.fortress.name} in ${state.fortress.world}`;
+    el.classList.remove('unknown');
+  } else if (state.fortressError) {
+    el.textContent = 'Fortress unknown';
+    el.title = state.fortressError;
+    el.classList.add('unknown');
+  } else {
+    el.textContent = 'No fortress loaded';
+    el.title = 'The game is running but no fortress is open — pick one on the title screen.';
+    el.classList.remove('unknown');
+  }
 }
 
 // -- the screen lock --------------------------------------------------------
