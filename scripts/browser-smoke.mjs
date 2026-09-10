@@ -140,6 +140,7 @@ try {
   // service there is nothing to ask.
   await installable(page);
   await fullscreenKeepsTheTabs(page);
+  await thePageCannotScroll(page);
   if (process.env.SMOKE_BOX) await playWithAThumb(process.env.SMOKE_BOX);
 } finally { await browser.close(); }
 
@@ -202,6 +203,52 @@ async function installable(page) {
     navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(r => r.length) : 0);
   console.log('Service workers registered:', workers);
   if (workers > 0) bad('a service worker is registered; it can serve stale code after a redeploy');
+}
+
+// A PAGE THAT CAN SCROLL IS A PAGE THAT WILL.
+//
+// The header left the screen on an installed copy on Android, and the probe
+// caught it: `win 879x360 ... body 416 scrollY 32 hdr 0,-32`. In a standalone
+// PWA with viewport-fit=cover the dynamic viewport is the whole SCREEN, system
+// bars included, so `height: 100dvh` made the page 56 px taller than the phone
+// could show -- and then the focus() on connect scrolled the game's top edge to
+// the top of the viewport, carrying the header exactly its own height off the
+// screen.
+//
+// THIS CHECK CANNOT SEE THAT FAULT. Emulation has no such gap: dvh and
+// innerHeight agree here, and Chromium offers no way to make them disagree
+// (`Emulation.setSafeAreaInsets` does not exist in this build, and overriding
+// screenHeight does not move dvh). What it can see is whether the fix is still
+// WIRED -- that the page takes its height from --app-height rather than from
+// dvh -- which is the part a later edit would quietly undo. The fault itself is
+// confirmed on the device, by the probe, and nowhere else.
+async function thePageCannotScroll(page) {
+  const state = await page.evaluate(() => ({
+    innerHeight, height: Math.round(document.body.getBoundingClientRect().height),
+    variable: document.documentElement.style.getPropertyValue('--app-height'),
+    scrollHeight: document.scrollingElement.scrollHeight, scrollY,
+    headerTop: Math.round(document.querySelector('header').getBoundingClientRect().top),
+  }));
+  console.log('Height:', JSON.stringify(state));
+  if (state.variable !== `${state.innerHeight}px`) {
+    bad(`--app-height is "${state.variable}", not the ${state.innerHeight}px the screen can show`);
+  }
+  if (state.scrollHeight > state.innerHeight) bad('the page is taller than the viewport, so it can scroll');
+  if (state.scrollY !== 0 || state.headerTop !== 0) bad(`the page is scrolled (scrollY ${state.scrollY}, header at ${state.headerTop})`);
+
+  // And the variable is really what governs: move it and the page must follow.
+  // On the phone it was dvh that won, which is exactly the failure this catches.
+  const followed = await page.evaluate(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--app-height', (innerHeight - 40) + 'px');
+    const height = Math.round(document.body.getBoundingClientRect().height);
+    root.style.setProperty('--app-height', innerHeight + 'px');
+    return height;
+  });
+  console.log(`Height: the body follows --app-height (${state.innerHeight - 40} asked, ${followed} got)`);
+  if (followed !== state.innerHeight - 40) {
+    bad(`the body ignores --app-height (${followed}px when asked for ${state.innerHeight - 40}px)`);
+  }
 }
 
 // FULLSCREEN MUST NOT COST THE PLAYER THE TABS.

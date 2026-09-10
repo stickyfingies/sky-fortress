@@ -1393,6 +1393,47 @@ Also: the fullscreen button hides itself where `requestFullscreen` does not
 exist, which on an iPhone is everywhere. Installing to the home screen is what
 gives the page the whole screen there.
 
+**And then the header left the screen on a real phone.** The player installed
+it, and reported that the tabs were there until the game connected and then were
+not. Nothing reproduced: not at any emulated viewport, not in standalone, and
+neither mechanism that can hide an element without moving its box -- a
+fullscreen top layer, and `focus()` scrolling the page -- could be made to do it
+here. Cloudflare confirmed they were on the current build (the live instance was
+created 21 seconds after the deploy, running application version 12), so it was
+real and invisible from this end.
+
+What settled it was making the page report its own geometry and asking for a
+photograph of it:
+
+    win 879x360  dm=standalone  vv 879x360@0  body 416  scrollY 32
+    hdr 0,-32 879x32   tab 106,-29 58x26 hit=none   cv 132,0 614x384
+
+**`body 416` in a 360 px viewport.** In a standalone PWA with
+`viewport-fit=cover`, Android reports the dynamic viewport as the whole SCREEN,
+system bars included, while `innerHeight` is the part that can be shown. So
+`height: 100dvh` -- the obvious way to say "as tall as the screen" -- made the
+page 56 px taller than the phone could display. Then the `focus()` on connect
+did the rest: focusing an element scrolls it into view, the 384 px game could
+not fit in 360, and the browser scrolled until the game's top edge reached the
+top of the viewport, carrying the header exactly its own height off the screen.
+`scrollY 32` against a 32 px header is the whole bug in two numbers.
+
+Both links are cut. The page takes its height from an `--app-height` set from
+`innerHeight` (`100dvh` stays only as the fallback until the script lands), and
+the canvas is focused with `{preventScroll: true}` -- noVNC's own `focus()` is a
+bare `canvas.focus()`, so the page focuses the canvas itself. Either fix alone
+would do; both are there because focus is not the only thing that can scroll a
+page, and nothing should be able to move this one.
+
+The lesson is about the instrument, not the CSS. Three rounds of hypotheses died
+against an emulator that could not hold the fault: `dvh` and `innerHeight` agree
+in Chromium and there is no way to make them disagree -- `Emulation.setSafeAreaInsets`
+does not exist in this build, and overriding `screenHeight` does not move `dvh`.
+The tier-3 check that now guards this can only see whether the fix is still
+WIRED -- that the page takes its height from the variable rather than from dvh.
+It says so in its own comment, because a check that cannot fail must at least
+not be mistaken for one that can.
+
 **What is still unproven.** Everything above was measured against Chromium with
 touch emulation, not against a physical handset -- and the iOS-specific parts
 (the home-screen launch, the separate cookie jar, the selection magnifier) have

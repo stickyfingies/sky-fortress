@@ -148,6 +148,20 @@ function unsnapTaps(screen, root) {
   }, true);
 }
 
+// The page is exactly as tall as the phone can show, and not a pixel more.
+//
+// `100dvh` is the obvious way to say that and it is wrong in a standalone PWA
+// with viewport-fit=cover: Android reports the dynamic viewport as the whole
+// screen, system bars included, so the page came out 56px taller than the
+// screen -- and then a focus() scrolled the header off the top. innerHeight is
+// the layout viewport, which is the number that means "what can be shown".
+function fitToScreen() {
+  document.documentElement.style.setProperty('--app-height', `${innerHeight}px`);
+}
+fitToScreen();
+for (const event of ['resize', 'orientationchange', 'fullscreenchange'])
+  addEventListener(event, fitToScreen);
+
 function connect() {
   if (rfb) rfb.disconnect();
   overlay(attempts ? 'Reconnecting…' : 'Connecting to your fortress…');
@@ -169,7 +183,17 @@ function connect() {
   holdButtons(screen);
   unsnapTaps(screen, $('screen'));
   screen.addEventListener('connect', () => {
-    attempts = 0; $('overlay').hidden = true; screen.focus();
+    attempts = 0; $('overlay').hidden = true;
+    // WITHOUT preventScroll THIS IS WHAT TOOK THE HEADER AWAY. noVNC's focus()
+    // is a bare canvas.focus(), and focusing an element scrolls it into view:
+    // on a phone where the page had come out taller than the screen, the
+    // browser scrolled until the game's top edge reached the top of the
+    // viewport, which put the header -- and the only route to the agent --
+    // exactly its own height above the screen. The height is fixed too; this is
+    // the second lock on the same door, because focus is not the only thing
+    // that can scroll a page and none of them should be able to move this one.
+    const canvas = $('screen').querySelector('canvas');
+    if (canvas) canvas.focus({preventScroll: true}); else screen.focus();
     // A tab that opens mid-sequence has to arrive already locked out; without
     // this it gets a live cursor until the next poll.
     if (latest) showLock(latest.screen);

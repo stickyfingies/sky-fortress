@@ -1,7 +1,15 @@
 :root{color-scheme:dark;font-family:ui-sans-serif,system-ui,sans-serif;background:#060a07;color:#e7e5d6}
 *{box-sizing:border-box}
 /* Full viewport, no page scroll: every pixel the chrome does not take is game. */
-body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none}
+/* --app-height is innerHeight, set by app.js, and 100dvh is only the fallback
+   until it lands. THEY ARE NOT THE SAME NUMBER. Measured on an installed copy
+   on Android: `win 879x360 ... body 416`. In a standalone PWA with
+   viewport-fit=cover the dynamic viewport spans the whole screen, system bars
+   included, while innerHeight is the part that can actually be shown -- so
+   100dvh made the page 56px taller than the phone could display, and a page
+   that can scroll is a page that will. */
+body{margin:0;height:100dvh;height:var(--app-height,100dvh);
+  display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:none}
 /* The header pays for viewport-fit=cover: with the page drawn edge to edge, a
    phone held in landscape puts its notch and its home indicator over the ends
    of this bar. The insets are 0 everywhere else, so this costs nothing on a
