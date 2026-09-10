@@ -61,7 +61,13 @@ function connect() {
   const screen = rfb = new RFB($('screen'), `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/websockify`);
   screen.scaleViewport = true;
   screen.resizeSession = false;
-  screen.qualityLevel = 9;
+  // A camera pan repaints every pixel, so the cost of a keystroke is the size
+  // of one full frame. Quality 9 is near-lossless and ships ~2.3MB per pan;
+  // quality 7 ships ~634KB for the same screen, which is the difference between
+  // a pan feeling instant and feeling like half a second. Compression 9 costs
+  // encoder CPU we now have to spare on standard-3.
+  screen.qualityLevel = 7;
+  screen.compressionLevel = 9;
   // DF's window is a fixed 1280x800, so scaling to fit leaves bars; match them
   // to the page so the game reads as edge to edge rather than boxed in.
   screen.background = '#060a07';

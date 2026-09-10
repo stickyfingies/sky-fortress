@@ -251,9 +251,17 @@ async def launch(app):
         await asyncio.sleep(0.1)
     else:
         raise RuntimeError('Display failed to start')
+    # Latency flags, all measured against a full-screen repaint (a camera pan):
+    # -nonap stops x11vnc lengthening its poll interval when the screen has been
+    # quiet, which is exactly when the next keystroke arrives; -threads stops
+    # input waiting behind the polling loop; -defer/-wait cut the deliberate
+    # 20ms+20ms hold before an update is sent. Together: 263ms -> 86ms.
+    # -noxdamage stays: it is not what was costing the time, and SDL under Xvfb
+    # cannot be trusted to report damage reliably.
     children.append(await asyncio.create_subprocess_exec(
         'x11vnc', '-display', ':99', '-localhost', '-rfbport', '5900',
-        '-forever', '-shared', '-nopw', '-xkb', '-noxdamage', '-quiet'))
+        '-forever', '-shared', '-nopw', '-xkb', '-noxdamage', '-quiet',
+        '-nonap', '-threads', '-defer', '5', '-wait', '5'))
     async def restore_game():
         try:
             manifest = await saves.restore()
