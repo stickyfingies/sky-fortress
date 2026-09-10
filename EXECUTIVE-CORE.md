@@ -422,7 +422,7 @@ question exposed. The screen path is discussed separately below.
 4. **Park must not fire during a turn** — new, see below.
 5. **Two-tab UI** — live game, agent sessions.
 
-### 7.1 The turn/park collision
+### 7.1 The turn/park collision — **done, 10 Sep 2026**
 
 `viewer_left()` starts a `PARK_GRACE` countdown, and `park()` proceeds if
 `not self.viewers and self.phase == 'playing'`. An in-flight agent turn is
@@ -430,9 +430,26 @@ invisible to both. So: player closes the tab, ten minutes pass, the container
 saves and shuts down **underneath a running turn**.
 
 The fix is symmetric with the viewer counter already there — a turn is a
-non-viewer reason to stay alive. `cancel_park()` on turn start, re-evaluate on
-turn end, and have `park()` check it under the same lock. Do not simply extend
-the grace period: the turn's length is not known in advance.
+non-viewer reason to stay alive. Not a longer grace period: a turn's length is
+not known in advance, so there is no grace long enough.
+
+**Implemented, with one design change made during the build.** The first cut had
+`turn_started()` cancel any pending park *and* `park()` re-check the counter —
+two mechanisms preventing the same thing. A mutation test settled it: with the
+under-lock check deleted, every test still passed, because the cancel always won
+the race first. Two mechanisms racing to prevent the same thing means neither is
+the one under test.
+
+So there is now exactly one: `turn_started()` is async, claims the fortress under
+the same lock `park()` uses, and refuses if the phase is not `playing` — a turn
+can never be admitted against a fortress that `park()` is already shutting down.
+It does not cancel anything. `park()` re-reads the counter on waking and stands
+down on its own, clearing its handle so a later park is still possible.
+
+`test_turns.py` covers it, and each of its claims was checked by breaking the
+code and confirming the right test failed: dropping the under-lock check, never
+decrementing, admitting a turn against a dead fortress, and leaving a stale park
+handle each fail exactly one test.
 
 This is the container-native form of the `KillMode=process` problem in §2.6. At
 `/opt` a restart killed a turn; here it is the idle timer.

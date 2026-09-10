@@ -61,7 +61,7 @@ docker run --rm cloud-fortress:local python3 /app/test_saves.py
 npm run dev
 ```
 
-`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump:
+`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — with DF and HTTP stubbed out; run either with `docker run --rm cloud-fortress:local python3 /app/test_turns.py`. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump:
 
 ```sh
 docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 \

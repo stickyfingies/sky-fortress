@@ -32,12 +32,18 @@ class Game:
         self.viewers = 0
         self.park_task = None
         self.parking = False
+        self.turns = 0
 
     def status(self):
         return {'phase': self.phase, 'lastBackup': self.last_backup,
                 'lastOrigin': self.last_origin, 'error': self.error,
                 'viewers': self.viewers,
-                'safeToStop': self.phase in STOPPABLE,
+                'turns': self.turns,
+                # A turn in flight is never safe to stop, whatever the phase
+                # says. In practice a turn implies 'playing', which is not in
+                # STOPPABLE anyway; this is here so that stays true if the phase
+                # moves under it.
+                'safeToStop': self.phase in STOPPABLE and not self.turns,
                 'holdingUnsavedWork': self.phase in HOLDING}
 
     async def start(self):
@@ -102,7 +108,48 @@ class Game:
 
     def viewer_left(self):
         self.viewers = max(0, self.viewers - 1)
-        if not self.viewers and self.phase == 'playing':
+        self.maybe_park()
+
+    # -- turn tracking ---------------------------------------------------
+    # An agent turn is a second reason to keep the container alive, and it is
+    # invisible to viewer counting. Without this, a player can close the last tab
+    # while a turn is still designating, and PARK_GRACE later the container saves
+    # and shuts down underneath it -- the container-native form of the problem
+    # that KillMode=process solves at /opt, where a service restart killed a
+    # running turn. See EXECUTIVE-CORE.md 7.1.
+    #
+    # A counter symmetric with the viewer count, not a longer grace period: a
+    # turn's length is not known in advance, so there is no grace long enough.
+
+    async def turn_started(self):
+        """Claim the fortress for a turn, or refuse.
+
+        Async, and under the same lock park() uses, because the two decisions
+        have to be made against the same instant: without it a turn can be
+        admitted while park() is already killing DF, and the turn then runs
+        against a fortress that is not there. This is also the check-and-spawn
+        discipline the /command endpoint at /opt needed -- the check and the
+        claim must be inseparable, or two requests a moment apart both pass it.
+
+        Deliberately does NOT cancel a pending park. park() re-reads this counter
+        under the lock and stands down on its own, so there is exactly one place
+        that decides whether a park proceeds. Two mechanisms racing to prevent
+        the same thing means neither is really the one being tested.
+        """
+        async with self.lock:
+            if self.phase != 'playing':
+                raise web.HTTPConflict(text='No game is running.')
+            self.turns += 1
+
+    async def turn_finished(self):
+        async with self.lock:
+            self.turns = max(0, self.turns - 1)
+            self.maybe_park()
+
+    def maybe_park(self):
+        """Start the countdown if nothing is left holding the fortress open."""
+        if (not self.viewers and not self.turns
+                and self.phase == 'playing' and self.park_task is None):
             self.park_task = asyncio.create_task(self.park())
 
     def cancel_park(self):
@@ -114,13 +161,19 @@ class Game:
         """Nobody is watching: save the fortress for real, back it up, shut down."""
         await asyncio.sleep(PARK_GRACE)  # a returning viewer cancels the task here
         async with self.lock:
-            if self.viewers or self.phase != 'playing':
+            # This is THE decision about whether a park proceeds. A turn that
+            # claimed the fortress during the grace period is counted here and
+            # nowhere else -- turn_started() does not cancel this task, it just
+            # raises the count and lets this check stand the park down.
+            if self.viewers or self.turns or self.phase != 'playing':
+                self.park_task = None
                 return
             try:
                 self.phase = 'saving'
                 state = await dfhack.wait_ready()
                 if state['map'] and state['fort']:
                     if not await self.save_and_back_up():
+                        self.park_task = None
                         return  # backup() recorded the failure; leave DF alone
                 else:
                     # DF is sitting on the title screen with no fortress loaded.
@@ -133,12 +186,14 @@ class Game:
                 self.phase = 'playing'
                 self.error = f'Unattended save failed, game left running: {error}'
                 print('Park save failed:', error, flush=True)
+                self.park_task = None
                 return
             self.parking = True
             self.process.kill()
             await self.process.wait()
             self.phase = 'parked'
             self.error = None  # a park that succeeded clears an earlier failure
+            self.park_task = None
 
 
 game = Game()
@@ -299,4 +354,7 @@ app.add_routes([web.get('/', home), web.get('/api/status', status),
                 web.post('/api/save', save_game), web.get('/websockify', websocket)])
 app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
 app.router.add_static('/assets/', '/app/assets', show_index=False)
-web.run_app(app, host='0.0.0.0', port=8080, shutdown_timeout=30)
+# Guarded so the module can be imported by a test. Everything above is
+# declarative; nothing starts until this runs.
+if __name__ == '__main__':
+    web.run_app(app, host='0.0.0.0', port=8080, shutdown_timeout=30)
