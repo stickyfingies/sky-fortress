@@ -24,6 +24,20 @@ function run(args: string[]): Promise<string> {
 }
 
 export default function harnessExtension(pi: ExtensionAPI) {
+	// Where OpenRouter lives, from this container's point of view.
+	//
+	// Deployed, the container has NO internet: `enableInternet` is false and the
+	// only way out is the Worker's outbound interception, which is addressed as a
+	// plain-HTTP virtual host (the same shape `saves.internal` already uses for
+	// R2). So the deployed side sets OPENROUTER_BASE_URL to that host and the
+	// Worker forwards to the real https://openrouter.ai.
+	//
+	// Unset locally, where Docker has ordinary internet and pi's own default is
+	// right. Overriding a built-in provider's baseUrl is a documented pi feature;
+	// nothing else about the provider changes.
+	const baseUrl = process.env.OPENROUTER_BASE_URL;
+	if (baseUrl) pi.registerProvider("openrouter", { baseUrl });
+
 	// Escalation, deliberately one-way.
 	//
 	// The point is that a builder can later see what the agent was fighting,

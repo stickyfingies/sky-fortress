@@ -39,7 +39,7 @@ RUN groupadd --gid 1003 harness \
     && useradd --create-home --uid 1001 --groups harness dwarf \
     && useradd --create-home --uid 1002 --groups harness agent \
     && printf '%s\n' \
-         'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE"' \
+         'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE OPENROUTER_BASE_URL"' \
          'dwarf ALL=(agent) NOPASSWD: /app/dfkit/play' > /etc/sudoers.d/agent \
     && chmod 440 /etc/sudoers.d/agent \
     && visudo -cf /etc/sudoers.d/agent

@@ -33,6 +33,20 @@ Manifests carry a `layout` field. A snapshot without it predates this fix, canno
 
 R2 keys are under `classic-53.16/<container-id>/`. Save archives cover DF's real save directories, `prefs/`, and `harness/` — the fortress anchor and the other state the control surface keeps. That last one is archived because none of it is reconstructible and both ways of losing it are quiet: without the anchor the fortress forgets where its entrance is, and without the report cursor every past event is announced again as news. Each archive is split into 16 MiB objects with SHA-256 checksums. A snapshot manifest is uploaded after all parts, and `latest.json` is updated last. Earlier snapshots remain available. No automatic retention policy deletes backups.
 
+## Agent turns
+
+`POST /api/turn` with `{"instruction": "dig us a dining hall"}` hands the fortress to the agent for one turn. It returns as soon as the turn is claimed and spawned, not when it finishes — a turn runs for minutes, and nothing between the browser and the container will hold a request open that long. `GET /api/turns` lists the recent turn records and `GET /api/turns/<id>/log` is the live tail of one.
+
+**One turn at a time.** The claim and the spawn happen under the same lock the park countdown uses, so a second request is refused as *a turn is already running* rather than starting a second agent against the same fortress. A turn in flight also keeps the container awake: closing the last tab starts no countdown until the turn ends.
+
+Every turn is either visibly running or has an exit status. A turn that could not even be started is recorded as failed rather than left saying "running", and a turn the container died under is closed out on the next startup — a record that says running forever is the one failure nothing else contradicts.
+
+When a turn ends the fortress is saved and uploaded before the turn is released, so the work a turn did with nobody watching is not left riding on the container staying up. A save that cannot happen does not fail the turn; the turn ran either way, and the record says which.
+
+**The agent does not drive the screen.** `dfk gui` and `dfk trade open|request|goods` refuse: this game is on a person's display while the agent works, and nothing yet decides which of them holds the cursor. The cursor lock and the pause protocol are the next piece of work. Everything else — dig, build, zone, orders, look, stuck, run — is struct-path and unaffected.
+
+**The container still has no internet.** `enableInternet` is false; the agent reaches OpenRouter through the Worker's outbound interception, which forwards exactly one host and two paths and nothing else. Set the key with `npx wrangler secret put OPENROUTER_API_KEY`; without it the container says so at startup and turns refuse to run.
+
 ## Save guarantees and limits
 
 - Every snapshot is a **complete DF save**, whether written by a normal exit or by a DFHack `quicksave`. The manifest records which, and the footer shows it.
@@ -42,7 +56,7 @@ R2 keys are under `classic-53.16/<container-id>/`. Save archives cover DF's real
 - Failed backup uploads preserve the previous restore point and show a retry button.
 - Failed restores prevent launching DF over missing or corrupt saves.
 - After a crash, the save files on disk can be uploaded from the UI with **Back up crash state**. Restoring an *older* snapshot still requires operator intervention.
-- A platform crash, forced stop, or deployment mid-play can still lose progress since the last snapshot, because RAM is not checkpointed. Press **Save now** before deploying updates.
+- A platform crash, forced stop, or deployment mid-play can still lose progress since the last snapshot, because RAM is not checkpointed. Press **Save now** before deploying updates, and do not deploy during a turn — a redeploy kills it outright. `/api/status` reports `turns`.
 - Idle containers stop once nothing on disk is missing from R2. A container holding unbacked progress is held for roughly an hour so a retry or a person can resolve it, then stopped — an unbounded hold is an unbounded bill for data nobody may collect.
 - This version streams the display and input; it does not stream audio.
 - All signed-in tabs share control of one game. This is not a multi-user hosting service.
@@ -61,7 +75,7 @@ docker run --rm cloud-fortress:local python3 /app/test_saves.py
 npm run dev
 ```
 
-`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — with DF and HTTP stubbed out; run either with `docker run --rm cloud-fortress:local python3 /app/test_turns.py`.
+`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — and the turn runner around it: that a turn always ends up either running or exited, that the save happens before the fortress is released, and that a turn the container died under is closed out at startup. DF, HTTP and the agent are all stubbed; run either with `docker run --rm cloud-fortress:local python3 /app/test_turns.py`.
 
 `test_agent.py` covers the line between the agent and the harness. There are two unprivileged users in this image on purpose — DF runs as `dwarf`, the model runs as `agent`, and they share the `harness` group and one directory — because an agent given nowhere to put a throwaway script once wrote 23 of them into `dfhack-config/scripts/` in 23 minutes, and every one became a DFHack command the next turn inherited. It asserts the refusals from the agent's side and the sharing from both sides, and that a turn with no key stops loudly and still does its housekeeping. It calls no model, so it costs nothing:
 
@@ -69,10 +83,10 @@ npm run dev
 docker run --rm --user root cloud-fortress:local python3 /app/test_agent.py
 ```
 
-It runs as root, which neither principal is, so that a refusal is a refusal by the filesystem rather than by `sudo`. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump:
+It runs as root, which neither principal is, so that a refusal is a refusal by the filesystem rather than by `sudo`. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump. `PLAY_BIN=/bin/echo` puts a two-word stub where the agent goes, so the turn endpoint is exercised over real HTTP without a model, a key, or a token of anyone's credit:
 
 ```sh
-docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 \
+docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 -e PLAY_BIN=/bin/echo \
   -v "$PWD/scripts/local-container.py:/harness.py:ro" cloud-fortress:local \
   bash -c 'python3 /harness.py & sleep 1; python3 /app/test_integration.py'
 ```
@@ -85,7 +99,7 @@ docker run --rm -e SAVE_URL=http://127.0.0.1:8090 \
   python3 /app/test_fortress.py
 ```
 
-`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that the `dfeval` Lua bridge and the turn's scratch script path work against it, that `dfk report` files, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged *and still writable by both principals*. It fails loudly without a fixture rather than skipping.
+`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that the `dfeval` Lua bridge and the turn's scratch script path work against it, that `dfk report` files, that the screen verbs refuse audibly while the struct-path half of the same verb still answers, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged *and still writable by both principals*. It fails loudly without a fixture rather than skipping.
 
 That last one is worth its own line. A restore runs as one user, `tarfile` extracting unprivileged cannot set ownership, and the `data` filter strips setgid — so a restore quietly hands the whole harness directory to whoever ran it. Nothing shows at restore time. It surfaces one turn later as an agent that can read the fortress's anchor and not update it, on a fortress that worked perfectly before it was put away. `saves.regroup_harness()` puts it back and the test asserts it did.
 

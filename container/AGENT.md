@@ -110,14 +110,15 @@ a later turn finds with no idea what it is.
 
 ## Two traps
 
-**Menus follow the mouse.** `dfk gui click "<label>"` works for buttons, not for
-rows in a list — DF takes whatever the cursor is over. Never set the mouse from
-Lua; the game overwrites it every frame, so the click lands on whatever was
-already highlighted. To work a list:
+**The screen belongs to a person.** This game is on someone's display while you
+work, and nothing yet decides which of you holds the cursor. So do not drive
+DF's interface: no `dfk gui`, no `dfk trade open|request|goods`, and nothing
+from Lua that moves the mouse, presses a key or opens a sheet. Those verbs
+refuse, and they are right to.
 
-    dfk gui building <id|type>   select it and open its menu
-    dfk gui screen               every screen line, numbered - find your row
-    dfk gui pick <x> <y>         hover that cell, then click it
+Everything you actually need goes through the structs instead — `dfk dig`,
+`build`, `zone`, `orders`, `look`, `stuck`, `run`. If a thing genuinely cannot
+be done without the screen, say so and say why; do not go round it.
 
 **When a command dies instead of answering.** If `dfk` tells you dfhack-run
 died on a signal, or timed out, that is NOT an empty result and the thing you

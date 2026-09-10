@@ -419,6 +419,9 @@ question exposed. The screen path is discussed separately below.
    `test_integration.py` against a real instance. Still the gate.
 3. **`/turn`** — authenticated at the Worker, executed in `server.py`, carrying
    the check-and-spawn lock, restart survival, and the `=== exit N ===` marker.
+   **Done, 10 Sep 2026** — see §10.7. Restart survival is the one part that did
+   not port: a redeploy kills the container, so it is a warning in the README
+   rather than a mechanism.
 4. **Park must not fire during a turn** — new, see below.
 5. **Two-tab UI** — live game, agent sessions.
 
@@ -498,6 +501,25 @@ whether the screen path exists at all. Ship `gui`/`trade` in pass 1 if the spike
 is clean; otherwise pass 1 goes out on the struct path and the screen path is the
 whole of pass 2. Either way nothing is designed around an assumption that has not
 been tested.
+
+**Settled differently, and for a reason the spike does not answer.** The screen
+verbs are *gated*, as of step 7: `dfk gui` and `dfk trade open|request|goods`
+refuse, `AGENT.md` does not offer them, and the help text says so. Not because
+the spike failed — it has not been run — but because the ordering was wrong.
+`/turn` ships before the cursor lock (§2.3), so without a gate the first live
+turn from the deployed service could drive DF's menus while a person had their
+hands on the same interface: the exact collision this document opens with.
+
+The gate is honest advertising and not a boundary. The agent has a shell and can
+call `dfkit/guipoke` itself; what the gate ensures is that nothing *offers* it a
+screen verb and that reaching for one fails loudly instead of half-working. It
+comes off when the lock and the pause protocol land.
+
+One screen operation is deliberately **not** gated: `dfk run` sends LEAVESCREEN
+until the focus is the map, because DF does not advance time with a menu on top.
+Gating it would gut the agent — advancing time is most of playing. So a turn that
+runs the clock still closes a watching player's menus, and that is a known cost
+until the lock exists rather than an oversight.
 
 ---
 
@@ -835,3 +857,82 @@ Two smaller things fell out of building it:
   container with no model still tidies up, and `test_agent.py` seeds 25 of each
   and asserts 20 survive — which is testable precisely because it no longer
   needs a key.
+
+### 10.7 What step 7 settled
+
+**The container has no internet, and the agent needs OpenRouter.** This was not
+in the plan and is the one thing that decided the shape of the step.
+`enableInternet` is false, so the deployed agent could not have reached a model
+at all. Three options: turn the internet on (a posture change, and the container
+runs a shell the model drives), intercept TLS (needs a CA in the image — nothing
+transparent about it), or the shape already proven here: a plain-HTTP virtual
+host the Worker forwards, which is exactly what `saves.internal` does for R2.
+
+So `pi` is pointed at `http://openrouter.internal/api/v1` — pi lets an extension
+override a built-in provider's `baseUrl`, and the harness extension is already
+loaded — and the Worker forwards `POST /api/v1/chat/completions` and
+`GET /api/v1/models` to `https://openrouter.ai`. Everything the container can
+reach is now on two lines of an allowlist.
+
+**And that reopens §10.5.** With the Worker as the only route to OpenRouter, the
+Worker could inject `Authorization` from its own secret and the container would
+never hold a key at all — which is the one move that actually closes "the agent
+can read the API key". It unwinds `place_api_key()` and belongs to a revision of
+step 6, not here, but it is now cheap and it should be taken.
+
+**Ordering, not existence, is what the turn runner gets wrong under test.**
+Three orderings each had to be argued rather than assumed:
+
+- The **claim precedes the spawn**. A spawn that precedes the claim is a turn
+  that already exists by the time anything checks it.
+- The **save precedes the release**. During a save the phase is not `playing`,
+  so releasing first means a second request is refused with "no game is
+  running" — and whoever reads that goes looking for a crash that never
+  happened. Refusing with "a turn is already running" is the same refusal with
+  a true reason attached. That refusal also has to be reached: `turn_started()`
+  checks the *turn count before the phase*, because phase-first the save window
+  answers "no game is running" no matter which order the save and the release
+  are in. The ordering and the check order are one fix, not two, and the test
+  only proves it if the fake save sets the phase to `saving` the way a real one
+  does — with `playing` left in place it passes for the wrong reason.
+- The **record precedes everything**. A turn is either visibly running or has an
+  exit status; there is no third state, because the third state is a sessions
+  tab showing a turn that ended a day ago.
+
+That last one needs a sweep at startup, because a container that dies mid-turn
+leaves a record saying "running" that nothing else ever contradicts — the same
+silent-state family as §10.1. And it needed the restore path lifted out of
+`launch()` to module level: with the sweep tested only by calling it directly,
+deleting the *call* from startup broke nothing, which is a test that proves the
+function exists rather than that it runs.
+
+**Carry-forward is three records and no prose** (§8.3): what was asked, the exit
+status, and the report the turn produced, most recent first, excluding turns that
+never finished. The records are written by `server.py` and not by the turn
+script, because a turn that dies cannot report its own exit status.
+
+**A turn that ends WELL is the dangerous one.** `backup()` leaves the phase
+`backed-up`, which is correct after DF exits and wrong after a turn's
+checkpoint, because DF is still running and `backed-up` is a phase the Worker
+reads as safe to stop. So the success path handed the next idle check
+permission to kill a live fortress, and stopped `park()` — which requires
+`playing` — from ever firing again. `save_after_turn()` now normalises any
+outcome that reads as stoppable (`saving`, `backed-up`, `ready`) back to
+`playing`; only `backup-failed` survives, because that one is holding work R2
+lacks and wants a person. It went unnoticed because every unit test stubbed the
+save out and the integration test's save *failed* — a green suite in which the
+success path had never once executed.
+
+**The provider override was verified, not assumed.** Pointing
+`OPENROUTER_BASE_URL` at a local server that logs and returns 401, a real turn
+makes exactly one request — `POST /api/v1/chat/completions`, with
+`Authorization` — and no others; `--offline` accounts for the rest. So the
+two-line allowlist is what pi was observed to need, the `env_keep` entry does
+survive the sudo hop, and `pi.registerProvider` loads without a TypeScript
+error. None of that had run before: the earlier bogus-key check left
+`OPENROUTER_BASE_URL` unset and reached openrouter.ai directly.
+
+**Nothing here spends money.** `PLAY_BIN=/bin/echo` puts a stub where the agent
+goes, so `test_integration.py` drives the whole endpoint over real HTTP — 202,
+the record, the report, the `=== exit N ===` marker, the release — with no model
+in it. Five mutations of the runner each fail exactly one test.

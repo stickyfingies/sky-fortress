@@ -5,10 +5,25 @@ export { ContainerProxy } from '@cloudflare/containers';
 // 5m sleepAfter below this is roughly an hour for a retry or a person to land.
 const HOLD_LIMIT = 12;
 
+// The agent's key reaches the container as an environment variable, and nowhere
+// else. Declared here rather than waiting for `npm run types` to notice it, so a
+// checkout without it in .dev.vars still typechecks.
+declare global {
+  interface Env { OPENROUTER_API_KEY?: string }
+}
+
 export class Fortress extends Container<Env> {
   defaultPort = 8080;
   sleepAfter = '5m';
+  // Still no internet. The agent reaches OpenRouter through the outbound
+  // handler below and can reach nothing else -- see the note there.
   enableInternet = false;
+  override envVars = {
+    // Absent secret -> empty string -> the container reports that turns will
+    // refuse to run, which is the honest state and not a crash.
+    OPENROUTER_API_KEY: this.env.OPENROUTER_API_KEY ?? '',
+    OPENROUTER_BASE_URL: 'http://openrouter.internal/api/v1',
+  };
 
   override async fetch(request: Request): Promise<Response> {
     if (new URL(request.url).pathname === '/websockify') {
@@ -62,9 +77,32 @@ for _ in range(100):
   }
 }
 
-// Private virtual host, reachable only by this container through Cloudflare's
+// Private virtual hosts, reachable only by this container through Cloudflare's
 // outbound interception. No R2 credentials or public upload endpoint required.
 Fortress.outboundByHost = {
+  // The agent's only way off the machine.
+  //
+  // `enableInternet` is false, so the container cannot dial openrouter.ai (or
+  // anything else) itself. Plain HTTP to this made-up host is the one shape with
+  // a working precedent here -- it is what saves.internal already does -- and it
+  // sidesteps the question of whether an intercepted TLS session could be
+  // terminated at all without shipping a CA into the image.
+  //
+  // The allowlist is the point. Everything the container can reach is on these
+  // two lines, so an agent with a shell has no route to anywhere else.
+  //
+  // The two lines are what pi was OBSERVED to need, not a guess: pointing
+  // OPENROUTER_BASE_URL at a local server that logs and 401s, a turn makes
+  // exactly one request -- POST /api/v1/chat/completions -- and no others.
+  // /models is here because `--offline` is what suppresses the startup calls,
+  // and a future turn without it should degrade to a listing rather than a 403.
+  'openrouter.internal': async (request) => {
+    const url = new URL(request.url);
+    const chat = request.method === 'POST' && url.pathname === '/api/v1/chat/completions';
+    const models = request.method === 'GET' && url.pathname === '/api/v1/models';
+    if (!chat && !models) return new Response('Not a permitted model request', { status: 403 });
+    return fetch(new Request(`https://openrouter.ai${url.pathname}${url.search}`, request));
+  },
   'saves.internal': async (request, env, ctx) => {
     const path = new URL(request.url).pathname;
     if (!/^\/(latest\.json|snapshots\/[a-f0-9-]{36}\/(manifest\.json|part-\d{5}))$/.test(path)) {

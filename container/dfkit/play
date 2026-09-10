@@ -130,6 +130,56 @@ cd "$DF" || exit 1
 export OPENROUTER_API_KEY
 OPENROUTER_API_KEY="$(cat "$KEYFILE")"
 
+# WHAT A FRESH TURN IS ALLOWED TO REMEMBER.
+#
+# One session per turn means each turn starts with no transcript, and mostly
+# that is fine: the FORTRESS is the memory. `dfk look`, `dfk status`, the
+# jobfeed and state/anchor are read out of live structs and are better evidence
+# than any account of what a previous agent believed.
+#
+# Two things the structs genuinely do not hold: what the player asked for, and
+# what was already tried and failed. Without them a turn re-attempts yesterday's
+# impossible order and reports the same failure as news. So the last few turn
+# records come forward -- instruction, exit status, and the report the turn
+# itself produced. Nothing else, and no prose. See EXECUTIVE-CORE.md 8.3.
+#
+# The records are written by the caller, not here: this script does not know
+# whether it exited cleanly. A turn run by hand simply has none to carry.
+carry=$(TURNS="$HARNESS/turns" SESSION="$SESSION" python3 - <<'CARRY'
+import json, os, pathlib
+turns = pathlib.Path(os.environ['TURNS'])
+records = []
+for path in sorted(turns.glob('*.json'), reverse=True):
+    if path.stem == os.environ['SESSION']:
+        continue
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        continue
+    if record.get('exit') is None:      # still running, or died mid-turn
+        continue
+    records.append(record)
+    if len(records) == 3:
+        break
+if records:
+    print('WHAT CAME BEFORE. The last few turns of this fortress, most recent')
+    print('first. This is what was ASKED and what the turn reported back - not')
+    print('the state of the fortress, which you should read for yourself.')
+    for record in records:
+        print()
+        print('  asked: %s' % (record.get('instruction') or '?').strip()[:400])
+        print('  ended: exit %s' % record['exit'])
+        report = (record.get('report') or '').strip().splitlines()
+        for line in report[:40]:
+            print('    | ' + line[:200])
+        if len(report) > 40:
+            print('    | ... (%d more lines)' % (len(report) - 40))
+    print()
+    print('---')
+    print()
+CARRY
+) || carry=''
+
 out=""
 IFS=','
 for model in $MODELS; do
@@ -138,6 +188,11 @@ for model in $MODELS; do
     # "Warning: No project session found..." count as output, so a run that
     # produced nothing was reported as a success.
     err=$(mktemp)
+    # --offline: no startup network calls. Deployed, this container has no
+    # internet at all -- the only route out is the Worker's outbound
+    # interception, which forwards exactly one API host and nothing else, so a
+    # version check would hang against a black hole rather than fail.
+    #
     # -ne/-ns/-np/-nc: discovery OFF. The agent can write files, and every one
     # of those switches is a directory it could drop something into that a
     # LATER turn would load as its own instructions. Extensions, skills, prompt
@@ -151,7 +206,8 @@ for model in $MODELS; do
         --session-dir "$SESSIONS" \
         --session-id "$SESSION" \
         --append-system-prompt /app/AGENT.md \
-        -- "$*" 2>"$err")
+        --offline \
+        -- "$carry$*" 2>"$err")
     rc=$?
     diag=$(cat "$err"); rm -f "$err"
     # upstream refusal / rate limit / provider error -> try the next model.

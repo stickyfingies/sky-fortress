@@ -40,8 +40,12 @@ def check(name, ok, detail=''):
 
 def dfk(*args):
     """A verb, with DF's colour codes and CP437 noise stripped off."""
+    return dfk_full(*args)[1]
+
+
+def dfk_full(*args):
     out = subprocess.run([DFK, *args], capture_output=True, text=True, timeout=120)
-    return re.sub(r'\x1b\[[0-9;]*m', '', out.stdout + out.stderr)
+    return out.returncode, re.sub(r'\x1b\[[0-9;]*m', '', out.stdout + out.stderr)
 
 
 async def stub_r2():
@@ -170,6 +174,22 @@ async def main():
     check('the scratch directory comes back off the path again', 'true' in removed.stdout,
           removed.stdout.strip()[:120])
     shutil.rmtree(scratch)
+
+    # THE SCREEN VERBS REFUSE, and refuse audibly.
+    #
+    # A person may be looking at this game through the browser, and nothing yet
+    # decides which of them holds the cursor. Until that lands, a verb that
+    # drives DF's interface must fail in a way both the agent and the log can
+    # see -- the failure mode being guarded is a half-worked menu that reads
+    # afterwards like nothing was attempted.
+    for verb in (('gui', 'buttons'), ('trade', 'open'), ('trade', 'request')):
+        code, text = dfk_full(*verb)
+        check(f'`dfk {" ".join(verb)}` refuses while the screen is shared',
+              code != 0 and 'did NOT happen' in text, f'rc={code}: {text.strip()[:120]}')
+    # ...and the struct-path half of the same verb still answers.
+    code, text = dfk_full('trade', 'status')
+    check('`dfk trade status` still reads the game', 'did NOT happen' not in text,
+          text.strip().splitlines()[:1])
 
     # The agent's one-way channel out. It was dispatched but never defined in
     # the port, so every `dfk report` died with "cmd_report: command not found".

@@ -137,6 +137,42 @@ async def main():
         async with session.post(BASE + '/api/start') as r:
             check('parked game restarts', r.status == 200, f'HTTP {r.status}: {(await r.text())[:200]}')
 
+        # 10. the turn endpoint, over real HTTP, with a stub in place of the
+        #     agent. PLAY_BIN=/bin/echo makes a "turn" that prints its
+        #     instruction and exits 0 -- enough to prove the whole path without
+        #     a model, a key, or a single token of anyone's credit.
+        async with session.post(BASE + '/api/turn', json={'instruction': '  '}) as r:
+            check('POST /api/turn refuses an empty instruction', r.status == 400, f'HTTP {r.status}')
+        async with session.post(BASE + '/api/turn', json={'instruction': 'dig us a dining hall'}) as r:
+            body = await r.json() if r.status == 202 else await r.text()
+            check('POST /api/turn accepts the turn', r.status == 202, f'HTTP {r.status}: {str(body)[:200]}')
+            session_id = body['session'] if r.status == 202 else None
+        state = await status(session)
+        check('a turn in flight is not safeToStop', state['safeToStop'] is False, json.dumps(state))
+
+        record = {}
+        for _ in range(60):
+            async with session.get(BASE + '/api/turns') as r:
+                records = (await r.json())['turns']
+            record = next((t for t in records if t['session'] == session_id), {})
+            if record.get('exit') is not None:
+                break
+            await asyncio.sleep(0.5)
+        check('the turn finishes and is recorded', record.get('exit') == 0, json.dumps(record)[:300])
+        check('the record keeps what the turn printed',
+              'dig us a dining hall' in (record.get('report') or ''), json.dumps(record)[:300])
+        # No fortress is loaded, so the save cannot happen -- and must not take
+        # the turn down with it. The turn ran; the checkpoint did not.
+        check('a save that cannot happen does not fail the turn',
+              str(record.get('save', '')).startswith('failed'), str(record.get('save')))
+        async with session.get(BASE + f'/api/turns/{session_id}/log') as r:
+            log = await r.text()
+        check('the log carries the exit marker', '=== exit 0 ===' in log, log[-120:])
+        check('the fortress is released when the turn ends',
+              (await status(session))['turns'] == 0)
+        async with session.get(BASE + '/api/turns/../../etc/passwd/log') as r:
+            check('a turn log cannot be asked for by path', r.status in (400, 404), f'HTTP {r.status}')
+
     print(f'\n{"FAILED: " + ", ".join(fails) if fails else "ALL CHECKS PASSED"}')
     return 1 if fails else 0
 

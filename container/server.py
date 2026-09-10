@@ -1,7 +1,9 @@
 import asyncio
 import ctypes
 from contextlib import suppress
+from datetime import datetime, timezone
 import grp
+import json
 import os
 from pathlib import Path
 import re
@@ -28,6 +30,19 @@ HOLDING = {'backup-failed', 'crashed'}
 # execution inside DF via `dfhack-run lua`, and DF runs as a user in the same
 # group. See EXECUTIVE-CORE.md 2.4.
 KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/run/harness/openrouter.key'))
+# One turn of the agent, and where its record goes.
+#
+# The record is written HERE and not by the turn script, because the turn script
+# cannot report its own exit status: a turn that dies has nothing left to write
+# with. Both files live under the harness directory, which is in SAVE_DIRS, so a
+# fortress that comes back from R2 brings its recent turns with it -- which is
+# also what a fresh turn carries forward (EXECUTIVE-CORE.md 8.3).
+PLAY = os.environ.get('PLAY_BIN', '/app/dfkit/play')
+HARNESS = Path(os.environ.get('DFK_HARNESS', str(saves.ROOT / saves.HARNESS)))
+TURNS = HARNESS / 'turns'
+# Keep the last N turn records. Same bound, same reason as the turn script's own
+# housekeeping: everything here rides in every R2 snapshot.
+KEEP_TURNS = 20
 # How long after the last viewer leaves before saving and parking the fortress.
 # A closed tab, a suspended laptop and a dropped connection look identical at
 # the socket, so give a real person time to come back before acting.
@@ -151,6 +166,18 @@ class Game:
         the same thing means neither is really the one being tested.
         """
         async with self.lock:
+            # ONE TURN AT A TIME. Two turns against one fortress interleave
+            # designations and undo each other's work, and neither can be told
+            # what the other did.
+            #
+            # This is checked BEFORE the phase, and the order is the whole
+            # point: a turn ends by saving, and for the length of that save the
+            # phase is 'saving' or 'backing-up' while the turn is still held.
+            # Phase-first, a request that arrives in that window is told 'No
+            # game is running' -- which sends whoever reads it looking for a
+            # crashed fortress instead of for the turn that is plainly running.
+            if self.turns:
+                raise web.HTTPConflict(text='A turn is already running.')
             if self.phase != 'playing':
                 raise web.HTTPConflict(text='No game is running.')
             self.turns += 1
@@ -213,6 +240,176 @@ class Game:
 game = Game()
 
 
+# -- turns ---------------------------------------------------------------
+# A turn is a subprocess, its record is a file, and the two must agree even when
+# the subprocess never starts. Everything below is arranged so that a turn is
+# either visibly running, or has an exit status. There is no third state, because
+# the third state is a sessions tab showing a turn that has been over for a day.
+
+
+def write_record(record):
+    """Publish a turn record atomically. A half-written record read by the UI
+    (or by the next turn's carry-forward) is worse than a missing one."""
+    TURNS.mkdir(parents=True, exist_ok=True)
+    temporary = TURNS / f'.{record["session"]}.json.tmp'
+    temporary.write_text(json.dumps(record))
+    temporary.replace(TURNS / f'{record["session"]}.json')
+
+
+def read_records():
+    """Every turn record, newest first. Unreadable ones are skipped rather than
+    failing the list: one bad file must not hide the rest."""
+    records = []
+    for path in sorted(TURNS.glob('*.json'), reverse=True):
+        try:
+            records.append(json.loads(path.read_text()))
+        except (OSError, ValueError):
+            continue
+    return records
+
+
+def sweep_turns():
+    """Close out turns the container died under.
+
+    A record is written with exit=None while the turn runs, so a stop -- a
+    redeploy, a platform eviction, a park that beat us to it -- leaves one that
+    says "running" forever, and the UI would show it running forever with it.
+    Nothing else notices, which is the same silent-state failure as an anchor
+    that quietly stops being fixed. Run at startup, after the restore, so it also
+    catches a record that came back from R2 mid-turn.
+    """
+    for record in read_records():
+        if record.get('exit') is None:
+            record['exit'] = -1
+            record['report'] = ((record.get('report') or '').rstrip() + '\n'
+                                'The container stopped while this turn was running. '
+                                'What it had already done to the fortress is done; '
+                                'what it had not is not.').strip()
+            write_record(record)
+            print(f'Turn {record["session"]} was still running at shutdown; marked lost.', flush=True)
+
+
+def prune_turns():
+    for path in sorted(TURNS.glob('*.json'), reverse=True)[KEEP_TURNS:]:
+        path.unlink(missing_ok=True)
+        path.with_suffix('.log').unlink(missing_ok=True)
+
+
+async def run_turn(session, instruction):
+    """Run one turn to completion, then save the fortress, then release it.
+
+    Ordering is deliberate. The save happens BEFORE turn_finished(), so a second
+    request arriving during it is refused as "a turn is already running" rather
+    than as "no game is running" -- during a save the phase is not 'playing', and
+    a caller told the fortress is gone will go looking for a crash that never
+    happened.
+    """
+    record = {'session': session, 'instruction': instruction, 'exit': None,
+              'started': datetime.now(timezone.utc).isoformat(),
+              'finished': None, 'report': '', 'save': None}
+    write_record(record)
+    log = TURNS / f'{session}.log'
+    report = []
+    try:
+        with log.open('w') as sink:
+            try:
+                turn = await asyncio.create_subprocess_exec(
+                    PLAY, instruction, cwd=saves.ROOT,
+                    # The turn script names its own session directory from this,
+                    # so the transcript and the record here share one id.
+                    env={**os.environ, 'PLAY_SESSION': session},
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            except OSError as error:
+                # The turn never started. Say so in the log rather than leaving a
+                # record whose only evidence is an exit code nobody can explain.
+                sink.write(f'could not start {PLAY}: {error}\n')
+                record['exit'] = 127
+                raise
+
+            async def pump(stream, mark, keep):
+                # Kept apart on the way in. Merging them is what once let pi's
+                # own startup warning count as the turn's output, so a turn that
+                # produced nothing read as a success. The log carries both,
+                # marked; the REPORT is stdout alone.
+                while line := await stream.readline():
+                    text = line.decode('utf-8', 'replace')
+                    sink.write(mark + text)
+                    sink.flush()   # this file is the live tail; buffering hides it
+                    if keep:
+                        report.append(text)
+
+            await asyncio.gather(pump(turn.stdout, '', True),
+                                 pump(turn.stderr, '! ', False))
+            record['exit'] = await turn.wait()
+            # The marker /opt learned to need: without it a failed turn is
+            # invisible, because a non-zero exit prints nothing by itself.
+            sink.write(f'=== exit {record["exit"]} ===\n')
+    except Exception as error:
+        record['exit'] = record['exit'] if record['exit'] is not None else 1
+        record['report'] = f'The turn could not be run: {error}'
+        print('Turn failed to run:', error, flush=True)
+    finally:
+        record['report'] = record['report'] or ''.join(report).strip()
+        record['finished'] = datetime.now(timezone.utc).isoformat()
+        # Save first, release second -- see the docstring. Both in the finally,
+        # because a turn that is never released holds the container awake for
+        # ever and can never be followed by another one.
+        with suppress(Exception):
+            record['save'] = await save_after_turn()
+        write_record(record)
+        prune_turns()
+        await game.turn_finished()
+
+
+async def save_after_turn():
+    """Checkpoint what the turn did. A turn is the one thing that changes the
+    fortress with nobody watching, so leaving its work unbacked until someone
+    closes a tab is trusting a container to stay up for no reason.
+
+    Never fatal to the turn: the work happened either way, and a failed upload
+    is already recorded in the phase.
+    """
+    async with game.lock:
+        if game.phase != 'playing':
+            return 'skipped'
+        try:
+            game.phase = 'saving'
+            return 'backed-up' if await game.save_and_back_up() else 'failed'
+        except Exception as error:
+            game.error = str(error)
+            return f'failed: {error}'
+        finally:
+            # DF did not exit, so no outcome here may leave a phase that reads
+            # as stoppable. Both of the good ones do: a landed snapshot leaves
+            # 'backed-up' and nothing-to-save leaves 'ready', and the Worker
+            # stops any container whose status says it is safe to stop -- which
+            # would be killing a live fortress because the turn went WELL.
+            # 'backup-failed' is the one that must survive: it is holding work
+            # R2 lacks and wants a person.
+            if game.phase in ('saving', 'backed-up', 'ready'):
+                game.phase = 'playing'
+
+
+async def restore_game():
+    """Pull the fortress back from R2 before anything is allowed to start.
+
+    Module level rather than nested inside launch(), so that a test can run the
+    real startup path -- including the sweep -- without bringing up a display.
+    """
+    try:
+        manifest = await saves.restore()
+        if manifest:
+            game.last_backup, game.last_origin = manifest['created'], manifest['origin']
+        # After the restore, so it also catches a record that came back from R2
+        # describing a turn the PREVIOUS container died under.
+        sweep_turns()
+        game.phase = 'ready'
+    except Exception as error:
+        game.phase = 'restore-failed'
+        game.error = str(error)
+        print('Restore failed; refusing to start DF:', error, flush=True)
+
+
 async def focus_game():
     # There is no desktop/window manager in this image to grant SDL input focus.
     # Wait for DF's X window, then explicitly focus it on every launch.
@@ -273,6 +470,57 @@ async def save_game(request):
             game.error = str(error)
             raise web.HTTPConflict(text=str(error))
     return web.json_response(game.status())
+
+
+async def start_turn(request):
+    """Hand the fortress to the agent for one turn.
+
+    Returns as soon as the turn is claimed and spawned, not when it finishes: a
+    turn runs for minutes and nothing between here and the browser will hold a
+    request open that long. The caller follows it through /api/turns.
+    """
+    try:
+        body = await request.json()
+    except ValueError:
+        raise web.HTTPBadRequest(text='Expected a JSON body.')
+    instruction = str(body.get('instruction') or '').strip()
+    if not instruction:
+        raise web.HTTPBadRequest(text='Say what you want done.')
+    if len(instruction) > 2000:
+        raise web.HTTPBadRequest(text='That instruction is too long.')
+
+    # Claim first, spawn second, and never the other way round: the claim is
+    # what refuses the second click, and a spawn that precedes it is a turn that
+    # already exists by the time anything checks. Same discipline the /command
+    # endpoint at /opt needed, for the same reason (EXECUTIVE-CORE.md 2.6).
+    await game.turn_started()
+    try:
+        session = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        while (TURNS / f'{session}.json').exists():
+            session += 'a'   # same second as a previous turn; never overwrite one
+        asyncio.create_task(run_turn(session, instruction))
+    except Exception:
+        await game.turn_finished()
+        raise
+    return web.json_response({'session': session, **game.status()}, status=202)
+
+
+async def list_turns(request):
+    return web.json_response({'turns': read_records()[:KEEP_TURNS]},
+                             headers={'Cache-Control': 'no-store'})
+
+
+async def turn_log(request):
+    """The live tail of one turn, exactly as the turn produced it."""
+    session = request.match_info['session']
+    if not re.fullmatch(r'[0-9A-Za-z_-]{1,64}', session):
+        raise web.HTTPBadRequest(text='Not a turn id.')
+    log = TURNS / f'{session}.log'
+    if not log.is_file():
+        raise web.HTTPNotFound(text='No log for that turn.')
+    return web.Response(text=log.read_text(errors='replace'),
+                        content_type='text/plain',
+                        headers={'Cache-Control': 'no-store'})
 
 
 async def websocket(request):
@@ -358,16 +606,6 @@ async def launch(app):
         'x11vnc', '-display', ':99', '-localhost', '-rfbport', '5900',
         '-forever', '-shared', '-nopw', '-xkb', '-noxdamage', '-quiet',
         '-nonap', '-threads', '-defer', '5', '-wait', '5'))
-    async def restore_game():
-        try:
-            manifest = await saves.restore()
-            if manifest:
-                game.last_backup, game.last_origin = manifest['created'], manifest['origin']
-            game.phase = 'ready'
-        except Exception as error:
-            game.phase = 'restore-failed'
-            game.error = str(error)
-            print('Restore failed; refusing to start DF:', error, flush=True)
     restore_task = asyncio.create_task(restore_game())
     yield
     restore_task.cancel()
@@ -392,7 +630,10 @@ app = web.Application(client_max_size=4096)
 app.cleanup_ctx.append(launch)
 app.add_routes([web.get('/', home), web.get('/api/status', status),
                 web.post('/api/start', start), web.post('/api/backup', retry_backup),
-                web.post('/api/save', save_game), web.get('/websockify', websocket)])
+                web.post('/api/save', save_game), web.post('/api/turn', start_turn),
+                web.get('/api/turns', list_turns),
+                web.get('/api/turns/{session}/log', turn_log),
+                web.get('/websockify', websocket)])
 app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
 app.router.add_static('/assets/', '/app/assets', show_index=False)
 # Guarded so the module can be imported by a test. Everything above is

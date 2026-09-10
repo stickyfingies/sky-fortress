@@ -264,34 +264,44 @@ cmd_pending() {
     fi
 }
 
+# THE SCREEN BELONGS TO WHOEVER IS AT IT.
+#
+# The verbs below do not read the game, they drive its interface: they move the
+# real cursor, open sheets, and press controls. This harness streams that same
+# interface to a browser, so a person may have their hands on it at the moment a
+# turn decides to open the trade screen -- and there is nothing yet that decides
+# which of them holds the cursor.
+#
+# So they refuse. The cursor lock and the pause protocol are the next piece of
+# work; until they land, a screen verb that half-works is worse than one that
+# says no, because it fails in a way neither the player nor the agent can see.
+#
+# This is not a boundary. The agent has bash and can call `dfkit/guipoke`
+# itself. It is honest advertising: AGENT.md does not offer these, and this is
+# what a turn meets if it reaches for one anyway.
+screen_gated() {
+    echo "ERROR: \`$*\` drives DF's own interface, and this harness cannot do" >&2
+    echo "  that yet: the game is on someone's screen, and nothing decides who" >&2
+    echo "  holds the cursor. It did NOT happen." >&2
+    echo "  Everything else works -- dig, build, zone, orders, look, stuck, run." >&2
+    return 3
+}
+
 cmd_trade() {
     case "${1:-status}" in
-      open)
-        # Sequenced from bash: a script cannot wait for the game between clicks,
-        # so each step is its own invocation with a frame in between.
-        run_lua dfkit/tradeopen >/dev/null 2>&1; sleep 0.8
-        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.5
-        local f
-        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
-        case "$f" in
-          *TradeDepot*) ;;
-          *) echo "ERROR: depot sheet did not open (focus: $f)" >&2; return 1 ;;
-        esac
-        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
-        run_lua dfkit/guipoke click "| Trade" 2>&1; sleep 0.8
-        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
-        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
-        if run_lua dfkit/istrading 2>/dev/null | grep -q 'TRADE OPEN'; then
-            echo "TRADE SCREEN OPEN (focus: $f)"
-        else
-            echo "ERROR: clicked Trade but the trade screen did not open (focus: $f)" >&2
-            return 1
-        fi
-        ;;
-      *) run_lua dfkit/trade "$@" ;;
+      # Pure struct reads: the depot, the caravans, and why trading is blocked.
+      # Nothing here touches the screen, so nothing here is gated.
+      status) run_lua dfkit/trade status ;;
+      open|request|goods) screen_gated "dfk trade $1" ;;
+      *) echo "usage: dfk trade status   (open|request|goods need the screen)" >&2; return 2 ;;
     esac
 }
 
+# UNREACHABLE UNTIL THE CURSOR LOCK LANDS. `cmd_gui` refuses (see
+# screen_gated), so nothing calls these two. They are kept rather than
+# deleted because the offset solve below is the expensive part of the screen
+# path and was worked out against a live game.
+#
 # Move the REAL mouse pointer onto a screen cell.
 #
 # Writing gps.mouse_* does not hover: DF overwrites it from its own pointer read
@@ -362,35 +372,7 @@ gui_pick() {    # gui_pick <cell-x> <cell-y>
 }
 
 cmd_gui() {
-    case "${1:-buttons}" in
-      hover)  shift; gui_hover "$@" ;;
-      pick)   shift; gui_pick "$@" ;;
-      dismiss)
-        run_lua dfkit/guipoke dismiss ;;
-      flow)
-        # Each step is its own invocation: the game needs a frame between clicks
-        # and a script cannot wait for one from inside.
-        shift
-        local step ok=1
-        for step in "$@"; do
-            local out
-            run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
-            out=$(run_lua dfkit/guipoke click "$step" 2>&1)
-            printf '%s\n' "$out"
-            if printf '%s' "$out" | grep -q 'DFKIT-ERROR'; then
-                echo "  flow stopped at: $step" >&2
-                ok=0; break
-            fi
-            sleep 0.6
-        done
-        [ "$ok" = 1 ] || return 1
-        echo "flow complete"
-        ;;
-      click)
-        run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
-        run_lua dfkit/guipoke "$@" ;;
-      *) run_lua dfkit/guipoke "$@" ;;
-    esac
+    screen_gated "dfk gui ${1:-}"
 }
 
 cmd_chop() {
@@ -590,13 +572,8 @@ dfk - control the fortress.
   dfk blueprints [q]  list ready-made fortress blueprints
   dfk dig home        carve a stairway down and a hall - START HERE
   dfk dig deeper <n>  extend the stairway n levels further down
-  dfk trade [status|request|open|goods]
-                      drive the trade depot interface
-  dfk gui building <id|type>     select a building, open its menu
-  dfk gui screen      the whole screen as numbered rows (how to find a list row)
-  dfk gui buttons     what controls are on screen right now
-  dfk gui click <label>          press one control, verified
-  dfk gui flow <label> <label>   press several in order, stopping on failure
+  dfk trade status    the depot, the caravans, and what is blocking a trade
+                      (request/open/goods drive the screen: not available yet)
   dfk build <thing>   build it: depot still farm carpenter mason craftsdwarf
                       kitchen butcher fishery smith  (finds a spot for you)
   dfk chop [n]        cut down n nearby trees - THE way to get logs
