@@ -91,8 +91,13 @@ try {
     await page.waitForFunction(
       () => document.querySelector('.turn-state')?.textContent !== 'running', null, {timeout:60000});
     console.log('Turn row:', (await row.locator('.turn-head').textContent()).replace(/\s+/g,' ').trim());
-    // Sending opens the new turn's log on its own -- the point of the pane is
-    // watching the turn, not hunting for it -- so this asserts rather than clicks.
+    // Sending opens the new turn on its own -- the point of the pane is watching
+    // the turn, not hunting for it -- so this asserts rather than clicks. What
+    // opens is the STEPS pane: what the agent did, read out of pi's session
+    // file. The log is what the turn PRINTED, which under PLAY_BIN=/bin/echo is
+    // the whole of it, and it now sits behind a fold.
+    await page.locator('.turn-steps').waitFor({timeout:15000});
+    await page.locator('.turn-raw > summary').click();
     await page.locator('.turn-log').waitFor({timeout:15000});
     await page.waitForFunction(() => document.querySelector('.turn-log')?.textContent.includes('==='),
                                null, {timeout:15000});

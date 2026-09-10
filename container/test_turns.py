@@ -581,6 +581,98 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text, 'A turn is already running.')
         self.assertNotIn('fortress', text.lower())
 
+    # -- the transcript: what the agent did, as opposed to what it printed ----
+
+    def a_turn_record(self, session):
+        server.write_record(self.key, {'session': session, 'instruction': 'dig',
+                                       'exit': None, 'started': '', 'finished': None,
+                                       'report': '', 'save': None})
+
+    def a_session_file(self, session, body):
+        """Named the way pi 0.85.1 names it: `<stamp>_<session-id>.jsonl`.
+
+        Written as text and not as a list of dicts, because half of what this is
+        testing is that a HALF-WRITTEN last line -- which is what a live session
+        file has, every time it is read -- does not take the rest of the pane
+        down with it.
+        """
+        directory = server.sessions_dir(self.key)
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f'2026-09-10T06-39-42-581Z_{session}.jsonl'
+        path.write_text(body)
+        return path
+
+    async def test_the_transcript_is_the_agents_steps_not_the_turns_output(self):
+        session = 't-steps'
+        self.a_turn_record(session)
+        self.a_session_file(session, ''.join(line + '\n' for line in [
+            json.dumps({'type': 'session', 'id': session}),
+            json.dumps({'message': {'role': 'user', 'content': [
+                {'type': 'text', 'text': 'WHAT CAME BEFORE. ' + 'x' * 5000}]}}),
+            json.dumps({'message': {'role': 'assistant', 'content': [
+                # `thinking`, the key pi 0.85.1 really writes. This line said
+                # `text` once; the test passed and the pane showed nothing.
+                {'type': 'thinking', 'thinking': 'where is the stone'},
+                {'type': 'toolCall', 'name': 'bash',
+                 'arguments': {'command': 'dfk look'}}]}}),
+            json.dumps({'message': {'role': 'toolResult', 'content': [
+                {'type': 'text', 'text': 'DATE: 2nd Slate'}]}}),
+            '{"message": {"role": "assist',      # a torn line, and NOT the last:
+            json.dumps({'message': {'role': 'assistant', 'content': [
+                {'type': 'text', 'text': 'designated 40 tiles'}]}}),
+            '{"message": {"role": "assist',      # pi is still writing this one
+        ]))
+        response = await self.client.get(f'/api/turns/{session}/transcript')
+        self.assertEqual(response.status, 200, await response.text())
+        rows = (await response.json())['rows']
+        self.assertEqual([row['kind'] for row in rows],
+                         ['think', 'cmd', 'out', 'say'],
+                         'the steps did not come back in order, or a torn '
+                         'line took the ones after it down with it')
+        self.assertEqual(rows[0]['text'], 'where is the stone')
+        self.assertEqual(rows[1]['text'], 'dfk look')
+        # The one user message is the carry-forward block plus the order, and the
+        # order is already printed at the head of this turn. Five thousand
+        # characters of it in the pane would bury every step below it.
+        self.assertNotIn('WHAT CAME BEFORE', json.dumps(rows))
+
+    async def test_a_turn_that_has_not_written_a_step_yet_is_not_an_error(self):
+        """The first seconds of every turn, and the state this endpoint exists for.
+
+        A 404 or a raised error here reads on the page as "the agent did
+        nothing", which is exactly the lie the log pane was already telling.
+        """
+        self.a_turn_record('t-early')
+        response = await self.client.get('/api/turns/t-early/transcript')
+        self.assertEqual(response.status, 200, await response.text())
+        answer = await response.json()
+        self.assertEqual(answer['rows'], [])
+        self.assertTrue(answer.get('reason'), 'an empty pane with no reason for being empty')
+
+    async def test_another_turns_session_file_is_not_served_for_this_one(self):
+        """The negative control on the suffix match.
+
+        The id is the TAIL of the filename, so the lookup is a glob -- and a glob
+        loose enough to find the file at all is loose enough to find the wrong
+        one. A fortress has twenty of these in the directory at once.
+        """
+        self.a_turn_record('t-mine')
+        self.a_session_file('t-theirs', json.dumps(
+            {'message': {'role': 'assistant',
+                         'content': [{'type': 'text', 'text': 'someone elses turn'}]}}) + '\n')
+        answer = await (await self.client.get('/api/turns/t-mine/transcript')).json()
+        self.assertEqual(answer['rows'], [], 'a different turn\'s steps were served as this one\'s')
+
+    async def test_a_transcript_cannot_be_asked_for_by_path(self):
+        """With a fortress loaded, for the same reason the log check is: at the
+        title screen the handler 404s before it looks at the name at all."""
+        response = await self.client.get('/api/turns/t404/transcript')
+        self.assertEqual(response.status, 404, 'a well-formed id did not reach the lookup')
+        self.assertIn('No such turn', await response.text())
+        request = mock.Mock(match_info={'session': '../../etc/passwd'})
+        with self.assertRaises(server.web.HTTPBadRequest):
+            await server.turn_transcript(request)
+
     async def test_a_turn_log_cannot_be_asked_for_by_path(self):
         """With a fortress, and that is the point.
 

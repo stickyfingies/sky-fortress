@@ -71,6 +71,109 @@ def turns_dir(key):
     return HARNESS / 'forts' / key / 'turns'
 
 
+def sessions_dir(key):
+    return HARNESS / 'forts' / key / 'sessions'
+
+
+# HOW MUCH OF THE AGENT'S OWN ACCOUNT SURVIVES TO THE PAGE.
+#
+# A turn is a few dozen steps and a tool result can be a whole `dfk look`, so
+# both bounds are applied HERE and not in the browser: the pane is polled every
+# three seconds for the whole length of a running turn, and shipping a megabyte
+# of dumped struct each time to throw most of it away is a cost paid on the
+# player's connection.
+TRANSCRIPT_ROWS = 150
+TRANSCRIPT_CHARS = {'cmd': 400, 'out': 700, 'say': 1500, 'think': 400}
+
+
+def session_file(key, session):
+    """The pi session file for one turn, or None if it has not appeared yet.
+
+    pi 0.85.1 -- the version this image pins -- names it
+    `<stamp>_<session-id>.jsonl` (`dist/core/session-manager.js`), so the id is
+    the SUFFIX and not the whole name. Matching on `f'{session}.jsonl'` finds
+    nothing and reads as "the agent has done nothing", which is the failure this
+    endpoint exists to stop telling. The bare name is accepted too so that a pi
+    that stops stamping degrades to a working pane rather than a silent one.
+    """
+    directory = sessions_dir(key)
+    exact = directory / f'{session}.jsonl'
+    if exact.is_file():
+        return exact
+    try:
+        # `session` is already matched against [0-9A-Za-z_-] by the handler, so
+        # there is nothing here for a glob metacharacter to do.
+        matches = sorted(p for p in directory.glob(f'*_{session}.jsonl') if p.is_file())
+    except OSError:
+        return None
+    return matches[-1] if matches else None
+
+
+def read_transcript(path):
+    """One turn's steps, as rows the page can render without knowing pi.
+
+    Read whole on every poll rather than tailed. The file is one turn -- tens of
+    kilobytes -- and a tail would have to find a line boundary in a file being
+    appended to right now; the truncation above is what actually bounds the
+    response.
+
+    The last line of a live session is regularly a partial write, so an
+    unparsable line is skipped rather than treated as the end of the file.
+
+    USER rows are dropped on purpose. There is exactly one -- pi is invoked with
+    `-p`, one prompt per turn -- and it is the carry-forward block plus the
+    order, hundreds of lines of it, whose only readable part is the instruction
+    the page has already printed at the top of this very turn.
+    """
+    rows = []
+    with path.open(encoding='utf-8', errors='replace') as handle:
+        for line in handle:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            message = entry.get('message', entry)
+            if not isinstance(message, dict):
+                continue
+            role, content = message.get('role'), message.get('content')
+            if role == 'user' or not isinstance(content, list):
+                continue    # `session`, `model_change` and the rest carry no role
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                kind, text = None, ''
+                if part.get('type') == 'toolCall':
+                    arguments = part.get('arguments')
+                    arguments = arguments if isinstance(arguments, dict) else {}
+                    # `bash` is the tool this agent runs on, so its command IS
+                    # the step. report_harness_issue and anything added later
+                    # have no command and fall back to their arguments, which is
+                    # ugly and honest rather than blank.
+                    kind = 'cmd'
+                    text = arguments.get('command') or f'{part.get("name")} {json.dumps(arguments)}'
+                elif part.get('type') == 'text':
+                    kind = 'out' if role == 'toolResult' else 'say'
+                    text = part.get('text') or ''
+                elif part.get('type') == 'thinking':
+                    # `thinking`, NOT `text`. Written from the shape pi actually
+                    # emits: the first draft read `text` here, the synthetic test
+                    # fixture agreed with it, and both were wrong -- every
+                    # thinking block in every real session on the source box was
+                    # silently dropped and the pane still looked plausible,
+                    # because the tool calls were there. The `text` fallback is
+                    # for a pi that renames it back.
+                    kind = 'think'
+                    text = part.get('thinking') or part.get('text') or ''
+                if not kind or not str(text).strip():
+                    continue
+                text = str(text).strip()
+                cap = TRANSCRIPT_CHARS[kind]
+                if len(text) > cap:
+                    text = text[:cap] + '\n...'
+                rows.append({'kind': kind, 'text': text})
+    return rows[-TRANSCRIPT_ROWS:]
+
+
 def read_retirement(key):
     """What `forts/<key>/retired` says, `False` when there is no marker to read.
 
@@ -892,6 +995,57 @@ async def turn_log(request):
                         headers={'Cache-Control': 'no-store'})
 
 
+async def turn_transcript(request):
+    """What the agent DID, step by step, while the turn was running.
+
+    Not a second copy of the log. The log is what `play` printed, and `play`
+    captures pi's stdout in a command substitution -- deliberately, because an
+    empty reply has to be catchable as a failure -- so nothing reaches it until
+    the turn is over, and what lands then is the agent's closing report. For the
+    whole length of a turn the log is genuinely empty, and a page with only the
+    log to show says so: "(nothing yet)", about a container that has been
+    working for four minutes.
+
+    pi writes the play-by-play as it goes, one JSON line per step, and this
+    serves that. The file is written by `agent` under umask 002 into a directory
+    that is setgid `harness`; this process is `dwarf`, in that group, and reads
+    it by GROUP permission. That is the whole of why it is readable, and it is
+    the exact thing that once broke the same view at /opt: the file existed and
+    the web process could not open it (JOURNAL 45).
+
+    Three answers, kept apart:
+      * no such turn                 -> 404, same as the log
+      * a turn with no file yet      -> 200 and an empty list WITH A REASON; pi
+                                        has not written its first line, which is
+                                        a few seconds at the start of every turn
+                                        and must not read as an error
+      * a file                       -> its rows
+    """
+    session = request.match_info['session']
+    if not re.fullmatch(r'[0-9A-Za-z_-]{1,64}', session):
+        raise web.HTTPBadRequest(text='Not a turn id.')
+    key = fort_key(await game.identify())
+    if not key:
+        raise web.HTTPNotFound(text='No fortress is loaded, so there are no transcripts.')
+    # Against the RECORD, not against the session file: the record is what makes
+    # this a turn of this fortress, and it is written before the turn spawns.
+    if not (turns_dir(key) / f'{session}.json').is_file():
+        raise web.HTTPNotFound(text='No such turn.')
+    path = session_file(key, session)
+    if path is None:
+        return web.json_response(
+            {'rows': [], 'reason': 'The agent has not written its first step yet.'},
+            headers={'Cache-Control': 'no-store'})
+    try:
+        rows = read_transcript(path)
+    except OSError as error:
+        # Readable a moment ago is not readable now: pruning runs at the start of
+        # every turn. Say which, rather than blaming the agent for writing nothing.
+        return web.json_response({'rows': [], 'reason': f'Could not read the turn: {error}'},
+                                 headers={'Cache-Control': 'no-store'})
+    return web.json_response({'rows': rows}, headers={'Cache-Control': 'no-store'})
+
+
 async def websocket(request):
     ws = web.WebSocketResponse(protocols=('binary',), max_msg_size=1024 * 1024, heartbeat=30)
     # Prepare before dialling x11vnc, so a refused connection cannot leak a socket.
@@ -1061,6 +1215,7 @@ def make_app(startup=True):
                     web.post('/api/screen/take', take_screen),
                     web.post('/api/screen/drop', drop_screen),
                     web.get('/api/turns/{session}/log', turn_log),
+                    web.get('/api/turns/{session}/transcript', turn_transcript),
                     web.get('/websockify', websocket)])
     app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
     app.router.add_static('/assets/', '/app/assets', show_index=False)

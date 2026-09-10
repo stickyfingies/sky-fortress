@@ -405,6 +405,7 @@ function renderTurns(turns) {
     }
     head.onclick = () => {
       openSession = openSession === turn.session ? null : turn.session;
+      stepsRendered = '';    // a different turn's steps are different steps
       refreshTurns();
     };
     item.append(head);
@@ -415,15 +416,65 @@ function renderTurns(turns) {
       info.className = 'turn-note';
       info.textContent = turn.exit === null ? 'Running…'
         : `Finished ${when(turn.finished)} · save: ${turn.save ?? 'not attempted'}`;
+      // Two panes, and they are not the same thing. The steps are what the
+      // agent did, written by pi as it goes; the log is what the turn script
+      // printed, which arrives all at once at the end. The steps go on top and
+      // open, because during a turn they are the only pane with anything in it.
+      const steps = document.createElement('div');
+      steps.className = 'turn-steps';
+      steps.id = 'open-steps';
+      steps.textContent = 'Loading…';
+      const raw = document.createElement('details');
+      raw.className = 'turn-raw';
+      const summary = document.createElement('summary');
+      summary.textContent = 'What the turn printed';
       const log = document.createElement('pre');
       log.className = 'turn-log';
       log.id = 'open-log';
       log.textContent = 'Loading…';
-      body.append(info, log);
+      raw.append(summary, log);
+      body.append(info, steps, raw);
       item.append(body);
     }
     list.append(item);
   }
+}
+
+let stepsRendered = '';
+async function refreshTranscript(session) {
+  const pane = $('open-steps');
+  if (!pane) return;
+  try {
+    const response = await fetch(`/api/turns/${encodeURIComponent(session)}/transcript`);
+    // 404 here is "no such turn", which is worth showing; the file simply not
+    // existing yet comes back 200 with a reason, and is not an error.
+    if (!response.ok) { pane.textContent = await response.text(); return; }
+    const {rows, reason} = await response.json();
+    // Same discipline as the turn list: rebuilding an unchanged pane every three
+    // seconds destroys the reader's selection and their place in a long turn.
+    const signature = session + '|' + (reason || '') + '|' + rows.length + '|'
+      + (rows.length ? rows[rows.length - 1].text.length : 0);
+    if (signature === stepsRendered) return;
+    stepsRendered = signature;
+    const atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 24;
+    pane.textContent = '';
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'turn-note';
+      empty.textContent = reason || 'This turn recorded no steps.';
+      pane.append(empty);
+      return;
+    }
+    for (const row of rows) {
+      const line = document.createElement('div');
+      line.className = `t ${row.kind}`;
+      // textContent, always. Every row here is a model's output or the output of
+      // a command a model chose to run, and neither is ever this page's markup.
+      line.textContent = row.kind === 'cmd' ? `$ ${row.text}` : row.text;
+      pane.append(line);
+    }
+    if (atBottom) pane.scrollTop = pane.scrollHeight;
+  } catch (error) { pane.textContent = error.message; }
 }
 
 async function refreshLog(session) {
@@ -457,7 +508,8 @@ async function refreshTurns() {
     if (busyLast && !running) update();
     busyLast = running;
     renderTurns(turns);
-    if (openSession) await refreshLog(openSession);
+    if (openSession) await Promise.all([refreshTranscript(openSession),
+                                        refreshLog(openSession)]);
     // The same discipline as the game tab: poll while something is actually
     // changing, and stop when it is not. A finished list is static, and a
     // forgotten tab must not hold a container awake.

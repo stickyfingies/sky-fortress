@@ -2335,3 +2335,108 @@ fortress loaded, and it refuses in the sweep like everything else. The exemption
 written down three times — the gate's `case` in `dfk`, the comment above it that
 says for each verb *why*, and this set — and a step that changes one and not the
 others is stopped here.
+
+## 12. The turn was invisible while it ran
+
+The report was a comparison: on `/opt`'s own web view the transcript page shows
+the play-by-play of a session — every command the agent ran and what came back —
+and Sky Fortress's equivalent pane said `(nothing yet)`.
+
+It was not a bug in the pane. It was two separate facts that happened to produce
+the same blank rectangle.
+
+**The log cannot fill until the turn is over.** `play` runs the agent as
+`out=$(pi -p …)`. That is a command substitution, so pi's stdout goes into a
+shell variable and reaches the parent — and therefore `run_turn`'s pump, and
+therefore `<session>.log` — only when pi exits. For the whole length of a turn
+the log file is genuinely, correctly empty, and what lands in it at the end is
+the agent's closing report, never its steps.
+
+That capture is not an accident and is not being changed. It is what makes the
+empty-reply check work: `play` has to be able to see that a model burned its
+budget and said nothing, because a silent no-op reported as a success is the
+exact failure this repo is organised around. Streaming pi's stdout straight
+through would cost that.
+
+**The play-by-play was already on disk and nothing read it.** pi writes the
+session as it goes, one JSON line per step, into the directory `play` pins for
+it — `forts/<key>/sessions/`, which step 4 created and `saves.py` already ships
+to R2. `/opt`'s transcript page reads exactly that file. Sky Fortress had it,
+under a per-fortress path, backed up, pruned to twenty — and served it to
+nobody.
+
+So: `GET /api/turns/<session>/transcript`, beside the log rather than in place of
+it, and a steps pane above the log in the open turn. Three answers, kept apart
+for the same reason the identity and the retirement marker are:
+
+* no such turn — 404, like the log;
+* a turn whose file has not appeared yet — 200, an empty list **and a reason**;
+* a file — its rows.
+
+The middle one is the whole point. It is the first seconds of every turn, and a
+404 there renders as "the agent did nothing", which is the sentence this
+endpoint exists to stop the page from saying.
+
+**Why it is readable at all.** pi runs as `agent`, under `umask 002`, into a
+directory that is setgid `harness`; `server.py` runs as `dwarf`, which is in that
+group. Group permission is the entire mechanism. It is worth writing down because
+the identical view at `/opt` went blank once for precisely this reason — the
+session file existed and the web process could not open it (JOURNAL 45) — and
+because nothing else in this repo would notice if the mode drifted.
+
+**The name is a suffix, not the name.** pi 0.85.1 — the version the image pins —
+writes `<stamp>_<session-id>.jsonl` (`dist/core/session-manager.js`). Looking for
+`<session-id>.jsonl` finds nothing, and finding nothing is indistinguishable from
+the agent having done nothing. Read out of pi's own source rather than guessed
+from a filename on the source box, because the two agreeing proves only that the
+box runs the version it runs.
+
+### 12.1 The finding: a fixture that agreed with the guess
+
+The first reader took a thinking step's text from `part['text']`. The synthetic
+test fixture written alongside it said `{'type': 'thinking', 'text': …}`. The
+test passed.
+
+pi writes `{'type': 'thinking', 'thinking': …, 'thinkingSignature': …}`. Every
+thinking block in every real session — 2325 of them across the source box — was
+being dropped, and the pane still looked *right*: the commands were there, the
+output was there, and nothing announced the absence. A test whose fixture is
+written from the same misreading as the code is not a test of anything; it is the
+misreading, twice, agreeing with itself.
+
+What caught it was running the parser over two **real** session files and
+counting the kinds: 37 rows out where 53 parts went in. The fixture now carries
+the key pi actually writes, and the survey that found it is cheap enough to state
+in full — across every session file on the box there are exactly three part
+types, `toolCall`, `text` and `thinking`, and `content` is never a bare string.
+
+`/opt`'s own transcript page has the same defect, in the same line, and has had
+it for as long as it has existed. Not fixed here; it is a different tree.
+
+### 12.2 What was proved, and what was not
+
+Four negative controls, each a real edit run against the real suite, each firing
+on its own assertion and on no other, and each arm identified by the md5 of the
+`server.py` actually mounted in the container that ran it — the discipline §11.9
+had to learn the hard way:
+
+* the file lookup made to take any `*.jsonl` in the directory → another turn's
+  steps are served as this one's (`[{'kind': 'say', 'text': 'someone elses turn'}] != []`);
+* the `user` row kept → the carry-forward block leads the pane
+  (`['say', 'think', 'cmd', 'out', 'say'] != ['think', 'cmd', 'out', 'say']`);
+* a torn line treated as end-of-file instead of skipped → every step after it
+  disappears (`['think', 'cmd', 'out'] != ['think', 'cmd', 'out', 'say']`);
+* the not-yet-written case answering 404 instead of 200 with a reason
+  (`404 != 200`).
+
+The torn line is in the **middle** of the fixture and not only at the end. At the
+end, `continue` and `break` are the same statement, and the control could not
+have fired.
+
+**Not proved: no browser has rendered this pane.** The steps pane, its fold over
+the log, and the smoke check updated to match are reviewed and not exercised.
+Tier 3's turn block has been known-red since the per-fortress layout — the UI
+container has no fortress in it, so `/api/turns` is empty there and no row can
+open — and giving it a restored fixture is a change to what tier 3 costs, which
+is a decision and not a fix. The endpoint and the parser are proved against real
+session files; the rendering is not.
