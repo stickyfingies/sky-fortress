@@ -8,10 +8,10 @@ Live service: https://cloud-fortress.sethtraman.workers.dev
 
 1. Enter the access key (stored locally in the ignored `.dev.vars` file).
 2. Wait. The page starts the game and connects the screen on its own — there is nothing to click.
-3. Click inside the screen to use your mouse and keyboard. **⛶** goes fullscreen.
+3. Click inside the screen to use your mouse and keyboard. **⛶** takes the whole page fullscreen — header included — and tapping it again comes back.
 4. When you are done, just close the tab.
 
-**On a phone**, add it to your home screen: it installs as an app, opens in landscape with no browser chrome, and taps, drags and two-finger scrolling all reach the game. On an iPhone that is the only way to get the whole screen — Safari has no fullscreen for anything but a video, so the **⛶** button hides itself there. An installed copy has its own cookie jar, so the first launch asks for the access key once more.
+**On a phone**, add it to your home screen: it installs as an app, opens in landscape with no browser chrome, and taps, drags and two-finger scrolling all reach the game. On Android, **⛶** is how you get rid of Chrome's own bar in landscape; it fullscreens the whole page, so the Fortress/Agent tabs come with you, and the same button gets you back out. On an iPhone installing is the only way to get the whole screen — Safari has no fullscreen for anything but a video, so the **⛶** button hides itself there. An installed copy has its own cookie jar, so the first launch asks for the access key once more.
 
 A tap is a click, a two-finger tap is a right-click, a drag is a click-and-drag, a long press is a right-drag, and two fingers moving together scroll. That is noVNC's scheme, not one invented here. Two things had to be fixed before any of it worked: DF reads the mouse button once a frame and a tap was arriving as a press and a release in the same instant, which the game never saw at all; and noVNC pulls a second tap onto the first tap's position when they are close together on the page, which on a phone-sized screen is most of a menu. Both are covered by tests that ask DF what happened rather than the page ([EXECUTIVE-CORE.md §10.11](EXECUTIVE-CORE.md)).
 

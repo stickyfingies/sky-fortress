@@ -6,8 +6,13 @@ body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden;o
    phone held in landscape puts its notch and its home indicator over the ends
    of this bar. The insets are 0 everywhere else, so this costs nothing on a
    desktop. */
-header{flex:0 0 auto;display:flex;align-items:center;gap:12px;height:38px;background:#101713;border-bottom:1px solid #2c3930;font-size:13px;
-  padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}
+header{flex:0 0 auto;display:flex;align-items:center;gap:12px;min-height:38px;background:#101713;border-bottom:1px solid #2c3930;font-size:13px;
+  padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));
+  padding-top:env(safe-area-inset-top)}
+/* A phone in landscape has about 360 px of height and DF wants all of them, so
+   the bar that holds the tabs gets out of the way as far as it can without
+   becoming untappable. */
+@media(max-height:500px){header{min-height:32px;gap:8px}header button{padding:3px 9px}}
 .mark{color:#c9a869;font-size:15px}
 #phase{font-weight:500;white-space:nowrap}
 #backup{flex:1;min-width:0;color:#8c9b89;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

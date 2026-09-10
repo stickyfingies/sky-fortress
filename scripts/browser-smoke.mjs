@@ -139,6 +139,7 @@ try {
   // names it; without one this section is skipped, because against a deployed
   // service there is nothing to ask.
   await installable(page);
+  await fullscreenKeepsTheTabs(page);
   if (process.env.SMOKE_BOX) await playWithAThumb(process.env.SMOKE_BOX);
 } finally { await browser.close(); }
 
@@ -201,6 +202,66 @@ async function installable(page) {
     navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(r => r.length) : 0);
   console.log('Service workers registered:', workers);
   if (workers > 0) bad('a service worker is registered; it can serve stale code after a redeploy');
+}
+
+// FULLSCREEN MUST NOT COST THE PLAYER THE TABS.
+//
+// It did. `#screen.requestFullscreen()` reads as "make the game bigger" and
+// means "draw nothing but the game": the header went with it, and the tabs are
+// the only route to the agent. On a phone that is not a corner -- fullscreen is
+// the only way to be rid of the browser's own bar in landscape, so it is where
+// the player lives. The check is on the tabs being REACHABLE, not on which
+// element is fullscreen, because the second one is the implementation and the
+// first one is the complaint.
+//
+// AND IT ASKS `elementFromPoint`, NOT `getBoundingClientRect`. The first
+// version of this check measured the header's box and passed the broken build:
+// a fullscreen element is promoted to the TOP LAYER, where it paints over
+// everything while leaving every other layout box exactly where it was. The
+// header was 38 px tall at y=0 and completely invisible. Geometry cannot see
+// the top layer; hit testing can, and hit testing is also the question a thumb
+// is asking.
+async function fullscreenKeepsTheTabs(page) {
+  const seen = () => page.evaluate(() => {
+    const tab = document.querySelector('#tab-agent');
+    const box = tab.getBoundingClientRect();
+    const name = node => node ? (node.id || node.tagName.toLowerCase()) : null;
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return {full: !!document.fullscreenElement,
+            fullscreen: name(document.fullscreenElement),
+            tab: `${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x${Math.round(box.height)}`,
+            inView: box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth,
+            hit: name(hit),
+            reachable: !!hit && (hit === tab || tab.contains(hit)),
+            label: document.querySelector('#fullscreen').title};
+  });
+  await page.click('#fullscreen');
+  await page.waitForFunction(() => !!document.fullscreenElement, null, {timeout: 5000})
+    .catch(() => bad('the fullscreen button did not enter fullscreen'));
+  const on = await seen();
+  console.log('Fullscreen:', JSON.stringify(on));
+  if (on.full) {
+    if (!on.inView) bad(`the Agent tab is off screen in fullscreen (${on.tab})`);
+    if (!on.reachable) bad(`the Agent tab cannot be touched in fullscreen: ${on.hit} is over it`);
+    if (!/leave/i.test(on.label)) bad(`the fullscreen button still says "${on.label}" while fullscreen`);
+  }
+
+  // And it has to let go again. Android's way out is a swipe most people do not
+  // know about, so a button that only ever enters is a door that only opens.
+  // A click that cannot land is the same fault as above wearing a stack trace,
+  // so it is caught and named rather than allowed to end the run.
+  try {
+    await page.click('#fullscreen', {timeout: 5000});
+  } catch {
+    bad('the fullscreen button itself could not be clicked while fullscreen');
+    await page.evaluate(() => document.exitFullscreen()).catch(() => {});
+  }
+  await page.waitForFunction(() => !document.fullscreenElement, null, {timeout: 5000})
+    .catch(() => bad('the page stayed fullscreen'));
+  const off = await seen();
+  console.log('Back out:', JSON.stringify(off));
+  if (off.full) bad('the fullscreen button does not toggle back');
+  if (!off.reachable) bad(`the Agent tab is unreachable even outside fullscreen: ${off.hit}`);
 }
 
 async function playWithAThumb(box) {

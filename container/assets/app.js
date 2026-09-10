@@ -392,10 +392,31 @@ $('tab-agent').onclick = () => show('agent');
 $('save').onclick = async () => { $('save').disabled = true; await action('/api/save'); };
 $('retry').onclick = () => action('/api/backup');
 $('resume').onclick = () => { attempts = 0; autoStart = true; tick(); };
+// FULLSCREEN TAKES THE WHOLE PAGE, NOT THE GAME.
+//
+// This asked `#screen` for fullscreen, which is the obvious reading of "make
+// the game bigger" and is wrong: a fullscreen element is the only thing drawn,
+// so the header went with it and the tabs -- the only way to reach the agent --
+// could not be got back without leaving fullscreen. On a phone in landscape
+// that is not an edge case, it is the normal way to use the page: fullscreen is
+// the only way to be rid of the browser's own bar, so the player is in it all
+// the time. Fullscreening the document keeps the header and loses only the
+// browser.
+//
 // An iPhone has no requestFullscreen for anything but a video, so on iOS this
 // button can only ever produce an error banner. Installing the page to the home
 // screen is what gives it the whole screen there, which is what the manifest is
 // for. Hide the button rather than leave a control that cannot work.
-if (!$('screen').requestFullscreen) $('fullscreen').hidden = true;
-$('fullscreen').onclick = () => $('screen').requestFullscreen().catch(error => fail(error.message));
+const page = document.documentElement;
+if (!page.requestFullscreen) $('fullscreen').hidden = true;
+// It toggles. Android's way out of fullscreen is a swipe most people do not
+// know, and a button that can only go one way is a door that only opens.
+$('fullscreen').onclick = () => (document.fullscreenElement
+  ? document.exitFullscreen()
+  : page.requestFullscreen()).catch(error => fail(error.message));
+document.addEventListener('fullscreenchange', () => {
+  const on = !!document.fullscreenElement;
+  $('fullscreen').textContent = on ? '\u2715' : '\u26f6';
+  $('fullscreen').title = $('fullscreen').ariaLabel = on ? 'Leave fullscreen' : 'Fullscreen';
+});
 await tick();

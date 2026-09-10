@@ -1359,7 +1359,37 @@ header. Three decisions worth the ink:
   `/assets/` and open every real page in a browser tab. `scope` is also set
   explicitly; the two agreeing is what keeps that shut.
 
-Also: the fullscreen button now hides itself where `requestFullscreen` does not
+**And fullscreen was taking the tabs with it.** The player reported it from a
+phone: the touch fixes worked, the game was playable, and the Fortress/Agent
+tabs were nowhere on screen. `#screen.requestFullscreen()` is the obvious
+reading of "make the game bigger" and it is wrong -- a fullscreen element is the
+*only* thing drawn, so the header, and with it the only route to the agent, was
+simply not rendered. What made this a real fault rather than a corner is that on
+Android fullscreen is not an occasional flourish: it is the only way to be rid
+of the browser's own bar in landscape, so it is where the player lives. The
+document is fullscreened now instead of the game, and the button toggles,
+because Android's way out is a swipe most people do not know. The check is on the Agent
+tab being REACHABLE -- the complaint -- rather than on which element is
+fullscreen, which is the implementation.
+
+And the first version of that check passed the broken build. It measured the
+header with `getBoundingClientRect`, and a fullscreen element is promoted to the
+**top layer**: it paints over everything while leaving every other layout box
+exactly where it was. The header measured 38 px tall at y=0 and was completely
+invisible. Geometry cannot see the top layer. The check asks
+`document.elementFromPoint` at the centre of the tab instead, which is both what
+a thumb is asking and the only question with an answer. Against the old code it
+now says `the Agent tab cannot be touched in fullscreen: div is over it` -- and
+also that the fullscreen button itself could not be clicked, so there had been
+no way back out from the page at all.
+
+The header also pads itself by `env(safe-area-inset-top)`. `viewport-fit=cover`
+draws the page edge to edge, and an installed copy on Android keeps the system
+status bar; without the inset the bar would sit on top of the tabs. And below
+500 px of viewport height the header slims from 38 px to 32 px, because a phone
+in landscape has about 360 px of height and DF wants all of them.
+
+Also: the fullscreen button hides itself where `requestFullscreen` does not
 exist, which on an iPhone is everywhere. Installing to the home screen is what
 gives the page the whole screen there.
 
