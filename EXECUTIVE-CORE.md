@@ -113,6 +113,14 @@ and the majority of `selftest`'s 28 host-coupled lines.
 
 `fortpath()` still has to exist, but degenerates to a constant.
 
+> **Amended, §11.** The premise above — one game per container — was wrong, and
+> §11 says where. Two of the cuts in this paragraph came back: `fortpath()` is a
+> resolver again (§11.4), and `fort --retire` ported after all (§11.9), because
+> retirement was never part of the lifecycle machinery this paragraph is cutting
+> — it is a record that a fortress's story ended, and it needs no `.active`, no
+> named saves and no `load`. The rest stands: nothing here saves, loads, embarks
+> or switches.
+
 ### 2.2 Fort state must enter the R2 archive — **done, 10 Sep 2026**
 
 `saves.backup()` archives DF's save directories plus `prefs/`. The executive
@@ -2131,8 +2139,199 @@ crash and no `switching` phase to invent. The park path does not change at all.
   now one per fortress in a backup path.
 - **Naming and renaming.** §11.4 recommends a derived key; a player-visible
   label on top of it is unresolved.
-- **What retirement means here.** `/opt` made it a harness state (C6), never a
-  DF action. DF's own menu offers "Retire the fortress" and "Abandon the
-  fortress to ruin", which are real and irreversible. If a player abandons
-  through DF, the harness finds out the way it finds out everything else — by
-  looking — and the records must survive it.
+- ~~**What retirement means here.**~~ **Settled, step 6 — see below.**
+
+### 11.9 Retirement (step 6)
+
+`/opt` made retirement a harness state (C6), never a DF action, and that is what
+ported. DF's own menu offers "Retire the fortress" and "Abandon the fortress to
+ruin", which are real and irreversible and belong to the player at the keyboard;
+`dfk fort --retire` presses neither. It writes `forts/<key>/retired` — flat `k=v`
+like `site` and `.pin` — and touches nothing else. The save still loads, the
+binding still holds, and every verb still answers: a retired fortress is one
+whose *story* is over, not one that has been taken away.
+
+**Kept, never deleted.** The marker is a flag; the records are what C6 protects.
+`--unretire` removes the marker and is the only delete in the section, because
+"I retired the wrong one" needs a way back that is not hand-editing the harness.
+That the rest of the harness deletes nothing was checked rather than assumed,
+and the grep is worth stating exactly, because the first one I ran
+(`rmtree|rm -rf|rmdir|unlink|shutil`) missed `play`'s `xargs rm -f` and would
+have missed `--unretire`'s own `rm -f`. What ran was
+`\brm\b|unlink|rmtree|rmdir|os\.remove|filesystem\.(rm|unlink)` over
+`*.py`, `dfkit/dfk`, `dfkit/play`, `pi-ext/` and the DFHack Lua scripts. Outside
+the tests it finds seven sites, and every one is bounded: the two per-fortress
+prunings (`play`:115–116, last-20 scratch and sessions; `prune_turns`, last-20
+turn records and their logs), `clear_pin()`, `saves.py`'s migration dropping a
+*stale flat copy* of a file that already exists in the new place, `play`'s
+scratch stderr file, and `--unretire`. The Lua side deletes nothing at all. No
+test asserts this — a check on a property that holds by nothing being there is a
+check that cannot fail — so the grep is the record.
+
+**Which fortress, and the one way it could lie.** With no key, the existing
+resolver: `require_site`, which already refuses no-fortress and a pinned turn
+whose fortress has left. With a key, the fortress is identified by its own
+`site` file, so **no fortress need be loaded** — that is most of what the verb is
+for, since a dormant fortress is reachable no other way, and it is why `fort`
+and `forts` join step 3's written exemption list. Not asked at all would be a
+different and false claim: the game is still asked, by the gate. Joining that
+list means "not gated by `require_site`", not "ungated", and the first draft
+here got that wrong — with an explicit key the verb went straight to the files,
+which meant that in a turn pinned to a fortress the player had walked away from,
+where every other verb refuses, `fort --retire <key>` would still act. So the
+explicit-key path, `--unretire` and `forts` all take
+`require_site_or_none`: allowed with no fortress, allowed with another
+fortress, refused when the pin says this turn's fortress has gone. *The turn
+ends here* has to mean every verb, or it means nothing. **Live figures — game date,
+final population, dwarves dead — are recorded only when the key is the loaded
+game's.** Filing the running fortress's last day under a dormant one would be a
+fabricated record, and a record is the entire point of the file. The tier-2
+check compares `final_population` against `dfk status`'s own number rather than
+against a shape, and forges a second `forts/9-9-9/site` to watch the guard
+withhold them — forging is right here for §11.5's reason: what is measured is
+the guard, not an identity.
+
+**The key is optional and the note is a flag**, unlike `/opt`'s second
+positional. Keys here are derived digits, so `fort --retire "we starved"` would
+have been read as a key and refused with a message about the wrong problem.
+
+**`status()` gains `retired`, with three states**, the same discipline as the
+identity in step 2: `null` when there is no fortress to ask about, `false` when
+one is loaded and running, the marker's fields when it is over. Collapsing the
+first two would have the UI say "active" about a container sitting on the title
+screen. `dfk forts` is the shell half — one line per `forts/*/site`, key, state
+and DF's own name for the fortress, none of which needs a game loaded — and it
+is how a caller with nothing loaded finds a key to pass. It does ask the game
+one question, through the gate: which fortress is loaded now, so it can mark
+that line with a `*`. With none loaded, no line is marked and every line is
+still there. Note the precise shape of what these two verbs do not need: a
+*fortress*, not a *game*. Both go through the gate, so both need DFHack to be
+answering — in a parked container, or one where DF is not up, they refuse like
+every other verb. That is the cost of gating them, it is deliberate, and the
+alternative was the hole in the paragraph above.
+
+**The discriminating test is about a neighbour.** The pin and the marker are
+both harness files under the same root, both written by us rather than by DF,
+and step 5 taught the boot path to clear the pin unconditionally. The obvious
+next change — "clear the stale harness state at boot" — takes the marker with
+it. So tier 1 drives the real `restore_game()` with both present and requires
+the pin gone and the marker still there: a claim expires with a process, a
+record does not. Tier 2 takes the same marker through the R2 round trip, because
+"it is under a directory that is in `SAVE_DIRS`" and "it came back" are
+different claims and only one of them is evidence.
+
+**A flake found on the way in, and it was not this step's.** Adding a class to
+`test_turns.py` turned up an intermittent failure in `TurnEndpoints`: about one
+run in ten, `/api/turns/<session>/log` answered "No fortress is loaded" and the
+run finished five seconds early — 4 runs in 20, measured. `PARK_GRACE` is
+0.05s for that whole file
+because `ParkLifecycle` needs it short, so `turn_finished()` starts a countdown
+that lands mid-assertion; the park moves the phase off `playing`, `identify()`
+answers `None` for any other phase, and the endpoint tells the truth about a
+container that has just been put away. Measured rather than assumed: the
+**committed** `HEAD` version failed 1 run in 10 and the step-6 version 3 in 10,
+so the race was already there and the new class only changed its odds.
+
+**And the control arm was not running the fix.** Pinning `PARK_GRACE` to 600
+inside the class looked right, ran green 14 times in a row, and went in. The
+controlled 10-run loop then scored the *fixed* version **8 ok, 2 failed** —
+statistically indistinguishable from the 7-and-3 it was meant to repair — and
+that was written down here as "the first fix was not one". It was wrong, and the
+thing that caught it was a line number.
+
+All three arms failed at `test_turns.py:498`. The fix inserts lines above that
+assertion, so a file carrying it cannot report 498 — as measured, that file's
+assertion sat at 506. Whatever the "fixed" arm ran, it was not the fixed file;
+the timestamps say it ran the image's baked copy, which was rebuilt mid-loop. Its runs 1–5 are stamped 21:24 and its runs 6–10 are stamped
+21:51, either side of a 21:45 rebuild — one clean failure and one wedge in the
+five that ran the old file, five green in the five that ran the new one. The fix
+was in the source and never in the container until halfway through its own
+control arm.
+
+Measured again, with the mount checked directly rather than inferred
+(`docker run … grep -c "PARK_GRACE', 600" /app/test_turns.py` prints 1 for the
+image and 0 for the mounted no-fix file): **with the line, 20 ok and 0 failed**;
+**without it, 16 ok and 4 failed**. Of those four, the two that printed a
+traceback before the wedge below ate the rest both report line 505, which is
+where that file's own assertion is — distinct line numbers being the check that
+each arm ran what it claimed to. The 20-run arm carried the tracer as well as
+the fix, so it is a measurement of the line's effect and not of the shipping
+file byte for byte; the no-fix arm is the shipping file with one line removed. `PARK_GRACE` is therefore causal, the class-level pin does
+repair it, and the mechanism in the comment stands.
+
+Two lessons, and only one of them is the one I first wrote down. Fourteen greens
+in a row is what a one-in-five failure looks like about 4% of the time, so a
+passing run is still not evidence a fix worked — that much holds. But the tally
+that overturned it was itself a lying instrument, and a harsher one: a control
+arm that silently measures the unmodified code will *confirm* any conclusion you
+already fear. The cheap defence is the one that worked here — make the two arms
+differ somewhere visible that has nothing to do with the outcome, and check that
+the difference shows up in the result.
+
+**A second defect, recorded and not chased.** A failing run in `test_turns.py`
+sometimes wedges: the last line is `Close running child process: kill
+<_UnixSubprocessTransport closed pid=12 running>` and the process never exits.
+It happens only on the failure path, it has blocked a tier 1 run until the
+container was killed by hand, and in the runs above it swallowed two of the four
+no-fix failures' tracebacks and blocked both loops until the containers were killed by hand —
+`timeout` without `-k` sends `SIGTERM` to a `docker run` that is itself waiting
+on the container, so nothing dies. Open. It is not this step's, and the thing to
+notice is that a wedge on the failure path costs the *diagnosis* rather than the
+run: the evidence you most need is the evidence it eats.
+
+**What was NOT built, deliberately.** Detecting a retirement or an abandonment
+performed through DF's own menus. Once the player presses it the game leaves
+fortress mode and lands on the title screen, where `site_identity()` is `nil` —
+so harness-retired, DF-retired and quit-to-title are one indistinguishable
+state from here. §11.7 asks only that the *records survive* it, and they do, by
+nothing ever deleting them. A verb that claimed to notice would be the lying
+instrument this document is about. Turns are not refused on a retired fortress
+either: `/opt` does not refuse them, the approved line does not ask for it, and
+"stays bound so its save can still be loaded to look around" is the stated
+intent.
+
+**The negative controls, and what each one printed.** Four, one per claim that
+this step is made of, each a real edit run against the real suite:
+
+- **`read_retirement()` returns `False` unconditionally** — the harness never
+  looks at the marker. `test_the_marker_is_read_back_field_by_field` fails with
+  `AssertionError: False != {'retired': '2026-09-10T00:00:00Z', ...}`, and
+  `test_with_no_fortress_there_is_nothing_to_answer_about` with `False is not
+  None` — the three-state discipline caught in the same edit, since a constant
+  answer collapses "running" and "nothing to ask about" together. Notably the
+  *survival* test does not fail here, and that is right: it asserts about the
+  file on disk, which is the thing C6 protects, not about the reader.
+- **`restore_game()` clears the marker beside the pin** — the plausible-looking
+  "tidy up stale harness state at boot" change.
+  `test_the_marker_survives_the_boot_that_clears_the_pin` fails with
+  `the boot deleted a record, which is the one thing it must not do`. Both
+  markers and pins are `k=v` files we wrote under the same root; only the test
+  distinguishes them.
+- **the live-key equality dropped from `--retire`** — the fiction guard gone, so
+  the figures are written for whatever key is named. `test_fortress.py` fails
+  with `and it is NOT given the running game's final numbers -- game_date=2nd
+  Slate, spring, year 53 | final_population=2 dwarves | dwarves_dead=14`: a
+  fortress `9-9-9` that has never existed in this container, handed the date and
+  the headcount of the one that is actually loaded. That is the fabrication the
+  guard exists to prevent, and it is written into a record meant to outlive the
+  game.
+- **`require_site_or_none` dropped from `--retire`'s explicit-key path** — the
+  hole this step found, put back. `test_switch.py` fails with `retiring by key is
+  refused too while the pinned fortress has gone -- ['its records are kept;
+  nothing was deleted.']`: the ungated draft did not refuse, it *retired*. The
+  companion check passes in the same run, and that is what makes the control
+  legible — the refusal being measured is the pin's, not a missing fortress's,
+  and the `site` file was on disk at the moment it ran.
+
+**A check that fired on its own, and was right to.** Tier 2's verb sweep reads
+the dispatch arms out of `dfk` and requires every one of them to refuse with no
+fortress loaded, against a hardcoded `ALLOWED` set — deliberately in the other
+direction, so that widening the gate's exemption list without saying so here
+goes red. Step 6 widened it, and it went red: `forts -> rc=0: ['no fortress has
+any harness state in this container yet']`. That is the answer the verb is for,
+so `forts` joined `ALLOWED` and gained a positive check beside `help` and
+`screen`; `fort` did not join, because "this one" has nothing to answer with no
+fortress loaded, and it refuses in the sweep like everything else. The exemption is now
+written down three times — the gate's `case` in `dfk`, the comment above it that
+says for each verb *why*, and this set — and a step that changes one and not the
+others is stopped here.

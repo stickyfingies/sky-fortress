@@ -71,6 +71,33 @@ def turns_dir(key):
     return HARNESS / 'forts' / key / 'turns'
 
 
+def read_retirement(key):
+    """What `forts/<key>/retired` says, `False` when there is no marker to read.
+
+    Three states and they are kept apart on purpose, exactly as the identity is
+    (EXECUTIVE-CORE.md 11.6): `None` from `status()` means there is no fortress
+    to ask about, `False` means one is loaded and its story is still running,
+    and a dict means it is over. Collapsing the first two would have the UI say
+    "active" about a container sitting on the title screen.
+
+    Retirement is a harness state, never a DF action, and the marker is the only
+    record of it -- so this reads the file every call rather than caching. It is
+    one small read against a directory that is already open for the turn.
+    """
+    if not key:
+        return None
+    try:
+        text = (HARNESS / 'forts' / key / 'retired').read_text()
+    except OSError:
+        return False
+    out = {}
+    for line in text.splitlines():
+        name, _, value = line.partition('=')
+        if _:
+            out[name.strip()] = value.strip()
+    return out
+
+
 # THE PIN: which fortress a running turn claimed.
 #
 # Step 4 gave every fortress its own directory, keyed by the identity the loaded
@@ -270,6 +297,12 @@ class Game:
                 # real answer and not a failure to get one.
                 'fortress': self.fortress,
                 'fortressError': self.fortress_error,
+                # Whether this fortress's story is over. null when there is no
+                # fortress to ask about, false when there is one and it is
+                # still running, the marker's own fields when it is retired.
+                # Nothing here ends a fortress: only `dfk fort --retire` writes
+                # the marker, and nothing at all deletes the records (11.7).
+                'retired': read_retirement(fort_key(self.fortress)),
                 # WHO OWNS THE CLOCK, in one word, decided in one place.
                 #
                 # D2 says real-time or paused with no in-between, and ownership

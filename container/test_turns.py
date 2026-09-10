@@ -463,6 +463,20 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(server, 'game', a_playing_game()),
             mock.patch.object(server.dfhack, 'probe', self.probe),
             mock.patch.object(server, 'save_after_turn', mock.AsyncMock(return_value='skipped')),
+            # PARK_GRACE is 0.05s for the whole file, because ParkLifecycle
+            # needs it short. Here it is a race these tests lose 4 runs in 20:
+            # turn_finished() starts the countdown, the park lands while the
+            # assertions are still running, and `identify()` -- which answers
+            # None for any phase but `playing` -- makes
+            # /api/turns/<session>/log reply "No fortress is loaded". Nothing in
+            # this class is about parking, so the countdown never gets to fire.
+            #
+            # Measured, not assumed, and the first measurement was wrong: 20 of
+            # 20 green with this line, 16 of 20 without it, each arm identified
+            # by the line number its own failure reports (EXECUTIVE-CORE.md
+            # 11.9). An earlier tally scored a "fixed" arm that was silently
+            # running the unfixed file and concluded this does nothing.
+            mock.patch.object(server, 'PARK_GRACE', 600),
         ]
         for patch in self.patches:
             patch.start()
@@ -653,6 +667,74 @@ class WhichFortress(unittest.IsolatedAsyncioTestCase):
             await self.game.identify()
             await self.game.identify()
         self.assertEqual(asked.await_count, 1)
+
+
+class Retirement(unittest.IsolatedAsyncioTestCase):
+    """A fortress's story ending is a harness state, and the harness must be
+    able to say so without deleting the fortress (EXECUTIVE-CORE.md 11.7).
+
+    The three states are kept apart for the same reason the identity's are: a
+    container on the title screen has no fortress to be asked about, and
+    answering "not retired" there is an answer about nothing.
+    """
+
+    def setUp(self):
+        self.directory = pathlib.Path(tempfile.mkdtemp())
+        self.harness = mock.patch.object(server, 'HARNESS', self.directory)
+        self.harness.start()
+        self.addCleanup(self.harness.stop)
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.game = a_playing_game()
+        self.game.IDENTITY_TTL = 0
+        # The MODULE's game, not just a local one: the boot test below drives
+        # the real restore_game(), which reaches for `server.game` by name. Left
+        # unpatched it sets the phase on the object every other test in this
+        # file shares, and the damage lands somewhere else entirely.
+        self.patched_game = mock.patch.object(server, 'game', self.game)
+        self.patched_game.start()
+        self.addCleanup(self.patched_game.stop)
+        self.who = {'id1': 1, 'id2': 2, 'site': 3, 'name': 'Boatmurdered',
+                    'world': 'Osaorid'}
+        self.game.fortress = self.who
+        self.marker = self.directory / 'forts' / '1-2-3' / 'retired'
+        self.marker.parent.mkdir(parents=True)
+
+    def test_a_loaded_fortress_with_no_marker_is_running_not_unknown(self):
+        self.assertIs(self.game.status()['retired'], False)
+
+    def test_with_no_fortress_there_is_nothing_to_answer_about(self):
+        self.game.fortress = None
+        self.assertIsNone(self.game.status()['retired'])
+
+    def test_the_marker_is_read_back_field_by_field(self):
+        self.marker.write_text('retired=2026-09-10T00:00:00Z\n'
+                               'game_date=12th Granite, 253\n'
+                               'final_population=0 dwarves\n'
+                               'note=the last one starved\n')
+        self.assertEqual(self.game.status()['retired'], {
+            'retired': '2026-09-10T00:00:00Z',
+            'game_date': '12th Granite, 253',
+            'final_population': '0 dwarves',
+            'note': 'the last one starved'})
+
+    async def test_the_marker_survives_the_boot_that_clears_the_pin(self):
+        """THE discriminating one, and it is a test about a neighbour.
+
+        Both files live at the harness root's fortress directories and both are
+        written by the harness rather than by DF, so the obvious next change to
+        the boot path -- "clear the stale harness state" -- takes the marker with
+        the pin. It must not: the pin is a claim that expires with a process, the
+        marker is a record, and C6 says records are kept and never deleted. A
+        retired fortress that comes back from R2 as active is the harness
+        forgetting a thing the player told it.
+        """
+        self.marker.write_text('retired=2026-09-10T00:00:00Z\n')
+        server.write_pin('1-2-3', 'a-turn-from-the-container-that-died')
+        with mock.patch.object(server.saves, 'restore', mock.AsyncMock(return_value=None)):
+            await server.restore_game()
+        self.assertFalse(server.pin_path().exists(), 'the pin outlived the boot')
+        self.assertTrue(self.marker.exists(),
+                        'the boot deleted a record, which is the one thing it must not do')
 
 
 if __name__ == '__main__':

@@ -140,7 +140,12 @@ async def main():
         #     The ALLOWED set is hardcoded, on purpose and in the other
         #     direction -- widening `dfk`'s allowlist without saying so here
         #     fails this check, which is exactly when someone should be asked.
-        ALLOWED = {'help', '--help', '-h', 'screen', 'gui', 'raw'}
+        #     `forts` joined it with step 6 and `fort` did NOT, which is the
+        #     distinction worth keeping: listing the fortresses this container
+        #     holds files for is most useful when none is loaded, while `fort`
+        #     means "this one" and has nothing to answer without one. So `fort`
+        #     stays in the sweep below and must refuse like the rest.
+        ALLOWED = {'help', '--help', '-h', 'screen', 'gui', 'raw', 'forts'}
         # The arguments that made three of these dangerous. `dfk build` and
         # `dfk apply` skipped their gated position lookup when handed explicit
         # coordinates and went straight to quickfort; bare, they would refuse
@@ -171,6 +176,13 @@ async def main():
         code, out = await dfk_done(await dfk('screen', 'status', server=BASE))
         check('the screen lock still answers with no fortress',
               code == 0 and 'SCREEN:' in out, out.strip()[:60])
+        # The other half of step 6's exemption. This container has no fortress
+        # directories at all, so what is measured is that the verb answers and
+        # says so, rather than refusing for want of a game -- an empty list and
+        # a refusal are different answers and only one of them is true here.
+        code, out = await dfk_done(await dfk('forts'))
+        check('forts answers with no fortress, since that is what it is for',
+              code == 0 and 'no fortress is loaded' not in out, f'rc={code}: {out.strip()[:80]}')
         # ...and the writers inside the allowlisted verb are gated too, but on
         # the WEAKER predicate -- which at the title screen means they are
         # ALLOWED. A press with no fortress loaded has no fortress to press

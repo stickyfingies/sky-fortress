@@ -311,6 +311,23 @@ async def main():
     check('a press at the title screen is refused while a turn is pinned',
           'hovering cell' not in blocked and 'this turn belongs to' in blocked,
           blocked.strip().splitlines()[-1:] or ['(silence)'])
+    # `fort --retire` is on the gate's EXEMPTION list -- it must work on a
+    # fortress that is not loaded, which is most of what it is for -- and the
+    # first draft therefore went straight to the files when handed a key. That
+    # made it the one verb that still acted here, in the one place the design
+    # says nothing may act. Exempt from `require_site` is not the same as
+    # ungated: it takes the weaker gate, and this is where that is measured.
+    # Nothing else in the suite produces the pinned-away state.
+    retired = root / 'forts' / key / 'retired'
+    refused_retire = dfk('fort', '--retire', key, '--note', 'should not happen')
+    check('retiring by key is refused too while the pinned fortress has gone',
+          'this turn belongs to' in refused_retire and not retired.exists(),
+          refused_retire.strip().splitlines()[-1:] or ['(silence)'])
+    # The refusal has to be the gate's, not "no such fortress" -- a wrong
+    # message here would send a reader after a missing directory.
+    check('and it is refused for the pin, not for a missing fortress',
+          'is filed under' not in refused_retire, refused_retire.strip()[-80:])
+
     pin.unlink()
     allowed = dfk('gui', 'hover', '1', '1')
     check('and with the pin gone the title-screen exemption is back',

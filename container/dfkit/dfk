@@ -899,6 +899,112 @@ cmd_apply() {  # cmd_apply run|undo <blueprint> [x,y,z] [extra args]
 # was about to call, which names nothing the agent would recognise.
 DFK_LINE="dfk $*"
 
+# --- retirement -------------------------------------------------------------
+#
+# A fortress's story ending is a HARNESS state, never a DF action. DF's own
+# menus offer "Retire the fortress" and "Abandon the fortress to ruin", which
+# are real, irreversible and the player's to press; this is not either of them.
+# It records that a fortress is over so the rest of the harness can say so, and
+# it does not touch the save. A retired fortress stays bound and stays readable:
+# its save can still be loaded to walk around in (EXECUTIVE-CORE.md 11.7, C6).
+#
+# KEPT, NEVER DELETED is the whole point. Nothing here removes a record, and
+# `--unretire` -- the only delete in this section -- removes the MARKER and
+# nothing else, because "I retired the wrong one" needs a way back that is not
+# hand-editing the harness.
+retired_path() { printf '%s/forts/%s/retired\n' "$HARNESS" "$1"; }
+site_field() {   # site_field <key> <field>
+    sed -n "s/^$2=//p" "$HARNESS/forts/$1/site" 2>/dev/null | head -1
+}
+known_fort() { [ -f "$HARNESS/forts/$1/site" ]; }
+
+# Every fortress this container has state for, whether or not one is loaded.
+# The only way a caller with no game running finds a key to pass to `--retire`,
+# and the reason `site` is a flat k=v file rather than anything cleverer.
+cmd_forts() {
+    local any='' d key live
+    require_site_or_none || return 1
+    live=$FORT_KEY
+    for d in "$HARNESS"/forts/*/; do
+        [ -d "$d" ] || continue
+        key=$(basename "$d")
+        known_fort "$key" || continue
+        any=1
+        printf '%s %-28s %-8s %s\n' \
+            "$([ "$key" = "$live" ] && echo '*' || echo ' ')" \
+            "$key" "$(fort_state "$key")" "$(site_field "$key" name)"
+    done
+    [ -n "$any" ] || echo "no fortress has any harness state in this container yet"
+    [ -n "$live" ] && echo "(* is the fortress loaded now)"
+    return 0
+}
+
+fort_state() { [ -f "$(retired_path "$1")" ] && echo retired || echo active; }
+
+cmd_fort() {
+    case "${1:-}" in
+      ''|--show)
+          require_site || return 1
+          printf 'fortress %s  %s  %s\n' "$FORT_KEY" \
+                 "$(fort_state "$FORT_KEY")" "$(site_field "$FORT_KEY" name)" ;;
+      --retire)
+          shift
+          local key='' note=''
+          # The key is optional and the note is a flag, rather than the second
+          # positional the /opt version used: keys here are derived digits, so
+          # `fort --retire "we starved"` would otherwise be read as a key and
+          # refused for a reason that names the wrong problem.
+          case "${1:-}" in --note) ;; '') ;; *) key=$1; shift ;; esac
+          [ "${1:-}" = "--note" ] && { note=${2:-}; }
+          if [ -z "$key" ]; then
+              require_site || return 1
+              key=$FORT_KEY
+          elif ! require_site_or_none; then
+              return 1
+          elif ! known_fort "$key"; then
+              echo "ERROR: no fortress in this container is filed under '$key'." >&2
+              echo "  \`dfk forts\` lists the ones that are." >&2
+              return 1
+          fi
+          [ -f "$(retired_path "$key")" ] && {
+              echo "'$key' is already retired" >&2; return 1; }
+
+          # ONLY the loaded fortress can report its own final numbers. Reading
+          # the running game's population and filing it under a dormant fortress
+          # would be a fabricated record, and a record is what this file is for.
+          local when='' pop='' dead='' status=''
+          if [ -n "$FORT_KEY" ] && [ "$key" = "$FORT_KEY" ]; then
+              status=$(run_lua dfkit/status 2>/dev/null)
+              when=$(printf '%s\n' "$status" | sed -n 's/^DATE: //p' | head -1)
+              pop=$(printf '%s\n' "$status" | sed -n 's/^POPULATION: //p' | head -1)
+              dead=$(printf '%s\n' "$status" | sed -n 's/^DWARVES WHO HAVE DIED: //p' | head -1)
+          fi
+          local out; out=$(retired_path "$key")
+          mkdir -p "$(dirname "$out")" || return 1
+          {
+            printf 'retired=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            [ -n "$when" ] && printf 'game_date=%s\n' "$when"
+            [ -n "$pop"  ] && printf 'final_population=%s\n' "$pop"
+            [ -n "$dead" ] && printf 'dwarves_dead=%s\n' "$dead"
+            [ -n "$note" ] && printf 'note=%s\n' "$note"
+            true
+          } > "$out" || return 1
+          echo "retired: $key  $(site_field "$key" name)"
+          sed 's/^/  /' "$out"
+          echo "its records are kept; nothing was deleted." ;;
+      --unretire)
+          local key=${2:-}
+          [ -n "$key" ] || { echo "usage: dfk fort --unretire <key>" >&2; return 1; }
+          require_site_or_none || return 1
+          [ -f "$(retired_path "$key")" ] || {
+              echo "'$key' is not retired" >&2; return 1; }
+          rm -f "$(retired_path "$key")"
+          echo "'$key' is no longer retired; its records never went anywhere." ;;
+      *)  echo "usage: dfk fort [--retire [<key>] [--note <text>]] [--unretire <key>]" >&2
+          return 1 ;;
+    esac
+}
+
 # THE GATE. Every verb is gated unless it is named here, and that direction is
 # the whole point.
 #
@@ -922,6 +1028,14 @@ DFK_LINE="dfk $*"
 #           agent finds out there is no fortress and reports it. cmd_gui gates
 #           its own writers -- on require_site_or_none, because a press with no
 #           fortress loaded has no fortress to press into.
+#   fort    both must work with NO fortress loaded -- naming and retiring a
+#   forts   DORMANT fortress is most of what they are for, and a dormant one is
+#           reachable only through its own `site` file. Neither writes to a
+#           game. They gate themselves rather than going ungated: `fort` with no
+#           key takes require_site, since "this one" means nothing without a
+#           loaded fortress, and everything else here takes
+#           require_site_or_none -- so a turn pinned to a fortress the player
+#           has left refuses here exactly as it does everywhere else.
 #   raw     open by design: it is the escape hatch this harness is built around.
 #           Gating it would also be theatre -- `dfk` runs as the agent and
 #           /opt/df/dfhack-run is world-executable, so the agent reaches DFHack's
@@ -930,7 +1044,7 @@ DFK_LINE="dfk $*"
 # `blueprints` is deliberately NOT on the list. It is harmless, and one
 # exception granted for harmlessness is how the list stops meaning anything.
 case "${1:-help}" in
-    help|--help|-h|screen|gui|raw) ;;
+    help|--help|-h|screen|gui|raw|fort|forts) ;;
     *) require_site || exit 1 ;;
 esac
 
@@ -962,6 +1076,8 @@ case "${1:-help}" in
     findspot) shift; run_lua dfkit/findspot "$@" ;;
     apply)    shift; cmd_apply run "$@" ;;
     undo)     shift; cmd_apply undo "$@" ;;
+    fort)     shift; cmd_fort "$@" ;;
+    forts)    shift; cmd_forts ;;
     raw)      shift; run_lua "$@" ;;
     help|--help|-h)
         cat <<'HELP'
@@ -1009,12 +1125,21 @@ dfk - control the fortress.
                       (no reply comes; keep playing)
   dfk apply <bp> [x,y,z]   build/dig a blueprint into the world
   dfk undo  <bp> [x,y,z]   take it back
+  dfk forts           every fortress this container holds state for
+  dfk fort            which one is loaded now, and whether it is retired
+  dfk fort --retire [<key>] [--note <text>]
+                      record that a fortress's story is over. THE PLAYER'S
+                      CALL, not yours - ask, do not decide. It changes nothing
+                      in the game and deletes nothing: the save still loads and
+                      the records are kept. `--unretire <key>` undoes it.
   dfk raw <cmd>       run any DFHack command directly
 
 There is no verb here for saving, loading, creating or switching fortresses.
 Saving is the server's job and happens on its own; which fortress is loaded is
 the PLAYER's, through the game's own menus. If the wrong one is loaded, every
 verb above will refuse and name both - that is the harness working, not broken.
+Retiring is not a game action either: DF's own "Retire" and "Abandon" are real
+and irreversible and belong to the player at the keyboard.
 
 DFHack is the real interface; these verbs are shortcuts over it. When no verb
 fits, use `dfk raw <command>`, or run Lua against the live game with

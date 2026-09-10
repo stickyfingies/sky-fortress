@@ -409,6 +409,78 @@ async def main():
     check('no building in the fixture points at a freed job', 'DANGLING: 0' in audit,
           [l for l in audit.splitlines() if l.startswith('DANGLING')])
 
+    # 2f. retirement, which is a harness state and not a DF action.
+    #
+    # Nothing here touches the game: the fortress stays loaded, stays bound and
+    # keeps answering every verb afterwards, because "retired" says the story is
+    # over and not that the save is gone (EXECUTIVE-CORE.md 11.7, C6). What is
+    # worth measuring is the two ways it could lie -- filing the RUNNING game's
+    # final numbers under a fortress that is not it, and deleting the records it
+    # exists to preserve.
+    code, text = dfk_full('fort')
+    check('dfk fort names the loaded fortress and calls it active',
+          code == 0 and key in text and 'active' in text, text.strip()[:120])
+
+    marker = fortdir / 'retired'
+    code, text = dfk_full('fort', '--retire', '--note', 'the fixture, for a test')
+    check('dfk fort --retire writes a marker', code == 0 and marker.is_file(),
+          f'rc={code}: {text.strip()[:120]}')
+    recorded = marker.read_text() if marker.is_file() else ''
+    check('the marker records when, in the world and out of it',
+          'retired=' in recorded and 'game_date=' in recorded, recorded.replace('\n', ' | '))
+    # Against `dfk status`'s own numbers rather than against a shape: a final
+    # population that does not match the fortress it claims to describe is the
+    # fabricated record this whole file is about.
+    population = next((l[len('POPULATION: '):] for l in dfk('status').splitlines()
+                       if l.startswith('POPULATION: ')), '')
+    check('the final population is the one the fortress actually reports',
+          f'final_population={population}' in recorded and bool(population),
+          f'{population!r} vs {recorded.replace(chr(10), " | ")}')
+    check('the note the player gave is kept', 'note=the fixture, for a test' in recorded,
+          recorded.replace('\n', ' | '))
+    check('retiring deleted nothing: the fortress still has its state',
+          anchor_file.is_file() and (fortdir / 'site').is_file(), str(fortdir))
+    check('a retired fortress still answers its verbs',
+          'DATE:' in dfk('status'), dfk('status').splitlines()[:1])
+    code, text = dfk_full('fort', '--retire')
+    check('retiring twice is refused rather than overwriting the record',
+          code != 0 and 'already retired' in text, f'rc={code}: {text.strip()[:100]}')
+
+    # THE FICTION GUARD. A dormant fortress is one this container has files for
+    # and no game loaded of -- so the only figures available are the RUNNING
+    # game's, and they belong to a different fortress. Recording them would be
+    # inventing a fortress's last day. The key below is forged, which is exactly
+    # right: what is being measured is the guard, not an identity.
+    dormant = saves.ROOT / saves.HARNESS / 'forts' / '9-9-9'
+    dormant.mkdir(parents=True, exist_ok=True)
+    (dormant / 'site').write_text('id1=9\nid2=9\nsite=9\nname=Nowhere\nworld=Elsewhere\n')
+    code, text = dfk_full('fort', '--retire', '9-9-9')
+    kept = (dormant / 'retired').read_text() if (dormant / 'retired').is_file() else ''
+    check('a fortress that is not loaded can still be retired by key',
+          code == 0 and 'retired=' in kept, f'rc={code}: {text.strip()[:100]}')
+    check('and it is NOT given the running game\'s final numbers',
+          'final_population' not in kept and 'game_date' not in kept,
+          kept.replace('\n', ' | '))
+    code, text = dfk_full('fort', '--retire', '1-1-1')
+    # `filed under` and not `no fortress`: the second is also what require_site
+    # says when nothing is loaded, so a check on it would pass for a reason that
+    # has nothing to do with the key.
+    check('a key this container has no fortress for is refused',
+          code != 0 and 'filed under' in text, f'rc={code}: {text.strip()[:100]}')
+
+    listing = dfk('forts')
+    check('dfk forts lists both fortresses and marks the loaded one',
+          f'* {key}' in listing and '9-9-9' in listing, listing.strip()[:200])
+    check('dfk forts says which are retired', listing.count('retired') >= 2,
+          listing.strip()[:200])
+
+    code, text = dfk_full('fort', '--unretire', '9-9-9')
+    check('unretiring removes the marker and nothing else',
+          code == 0 and not (dormant / 'retired').exists() and (dormant / 'site').is_file(),
+          f'rc={code}: {text.strip()[:100]}')
+    # The live fortress stays retired on purpose: section 5 checks that the
+    # record survives the R2 round trip, which is the whole of what C6 promises.
+
     # 3. quicksave WITH a fortress loaded -- the path the README leaves untested
     try:
         origin = await dfhack.save_now()
@@ -439,6 +511,15 @@ async def main():
     check('the anchor survived the round trip unchanged',
           anchor_file.is_file() and anchor_file.read_text() == anchor,
           f'{anchor!r} -> {anchor_file.read_text() if anchor_file.is_file() else None!r}')
+    # C6 in one check: the record of a fortress being over outlives the
+    # container that was told about it. The marker is under the harness
+    # directory, so it rides the same archive the anchor does -- but "it should
+    # be covered" and "it came back" are different claims, and only one of them
+    # is evidence.
+    check('the retirement record came back with the fortress',
+          marker.is_file() and marker.read_text() == recorded,
+          f'{recorded!r} -> {marker.read_text() if marker.is_file() else None!r}')
+    dfk('fort', '--unretire', key)   # leave the fixture as it was found
 
     # 5. and it came back SHARED.
     #
