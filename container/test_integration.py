@@ -5,7 +5,7 @@ without a fortress -- notably that a save which cannot be confirmed leaves DF
 running instead of killing it. See README for the docker command; a DF or
 DFHack version bump should be treated as suspect until this passes.
 """
-import asyncio, json, re, struct, sys
+import asyncio, json, os, re, struct, sys
 from pathlib import Path
 import aiohttp
 import contextlib
@@ -22,6 +22,33 @@ def check(name, ok, detail=''):
     if not ok:
         fails.append(name)
 
+
+async def focus():
+    """What screen DF itself thinks is on top. The witness for every press."""
+    return dfhack.strip(await dfhack.run('dfkit/guipoke', 'focus')).strip()
+
+
+async def dfk(*args, server=None):
+    """A verb, run as the agent runs it.
+
+    NOT `subprocess.run`: that blocks this file's event loop, and the RFB client
+    these checks depend on gets dropped by x11vnc the moment nobody is draining
+    its socket. The same mistake cost tier 2 three checks that passed while
+    proving nothing.
+    """
+    environment = dict(os.environ)
+    if server:
+        environment['DFK_SERVER'] = server
+    process = await asyncio.create_subprocess_exec(
+        '/usr/local/bin/dfk', *args, env=environment,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    return process, asyncio.create_task(process.communicate())
+
+
+async def dfk_done(pair):
+    process, task = pair
+    out, _ = await task
+    return process.returncode, dfhack.strip(out.decode('utf-8', 'replace'))
 
 async def status(session):
     async with session.get(BASE + '/api/status') as r:
@@ -198,6 +225,70 @@ async def main():
             body = await r.json()
             check('dropping a lock nobody holds is not an error',
                   r.status == 200 and body['released'] is False, f'HTTP {r.status}: {body}')
+
+        # 5c. THE SCREEN PATH. Step 10 proved the player's hands can be taken
+        #     off the game. What it left open -- and what gated `dfk gui` and
+        #     `dfk trade` for two steps -- is whether anything can PRESS a
+        #     control once they are. So this runs the real verb, with that same
+        #     live client still connected, and asks DF what its own focus is.
+        #
+        #     No fortress here, so the screen under test is the title screen.
+        #     That is enough: the two press mechanisms are the same ones a menu
+        #     needs, and the one that matters -- `xdotool` aiming a real pointer
+        #     while x11vnc holds the client out -- has nothing to do with
+        #     whether a map is loaded.
+        started = await focus()
+        check('the title screen is where this starts', started == 'title/Default', started)
+
+        # This is weaker than it looks and is named for what it proves: a read
+        # that took the lock and dropped it again would pass. Reads are far too
+        # fast to poll mid-verb the way the press below is, so that a read takes
+        # NOTHING rests on `cmd_gui` dispatching buttons/screen/focus straight
+        # to `run_lua` with no `with_screen` in the path.
+        code, text = await dfk_done(await dfk('gui', 'focus'))
+        check('a screen READ answers and leaves nothing held',
+              code == 0 and (await status(session))['screen']['holder'] is None,
+              f'rc={code}: {text.strip()[:80]}')
+
+        # The lock has to be held DURING the press, not merely taken and dropped
+        # around it. Polling while the verb runs is the only way to see that,
+        # and it is why `dfk` above is a subprocess this loop can watch.
+        pressing = await dfk('gui', 'click', 'Settings')
+        held = None
+        for _ in range(80):
+            if pressing[1].done():
+                break
+            spotted = (await status(session))['screen']
+            if spotted['holder']:
+                held = spotted
+                break
+            await asyncio.sleep(0.2)
+        code, text = await dfk_done(pressing)
+        check('the screen is locked WHILE the verb presses, with a reason',
+              bool(held) and held['holder'] == 'agent' and held['reason'],
+              json.dumps(held))
+        pressed = await focus()
+        check('THE PRESS LANDS: a control was activated under x11vnc',
+              code == 0 and pressed == 'title/Settings', f'rc={code} focus={pressed}: {text.strip()[:120]}')
+        check('and the lock comes off by itself',
+              (await status(session))['screen']['holder'] is None)
+        before, after = await moves(300, 300)
+        check('the player has their pointer back afterwards', before != after, f'{before} -> {after}')
+
+        # Screen verbs CHAIN: the second one starts from the sheet the first
+        # opened. A version of this reset to the top level on every take, which
+        # made `dfk trade open` followed by anything else impossible.
+        code, text = await dfk_done(await dfk('gui', 'click', 'Done'))
+        check('a second verb starts from the screen the first one left',
+              code == 0 and await focus() == 'title/Default', f'rc={code}: {text.strip()[:120]}')
+
+        # FAIL CLOSED. If the lock cannot be taken, nothing may be pressed --
+        # and it must not read afterwards like it was attempted.
+        code, text = await dfk_done(await dfk('gui', 'click', 'Settings',
+                                              server='http://127.0.0.1:9'))
+        check('with no lock to take, a press REFUSES',
+              code == 3 and 'did NOT happen' in text, f'rc={code}: {text.strip()[:120]}')
+        check('and it really did not press anything', await focus() == 'title/Default')
 
         check('a viewer is who the clock belongs to',
               (await status(session))['timeOwner'] == 'player')

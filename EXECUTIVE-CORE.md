@@ -398,12 +398,13 @@ the riskiest and the only one whose feasibility is not yet established.
   events, so clicks go through `gui.click_here()` while `xdotool` only *aims*.
   Whether x11vnc changes either half is untested. This is the P0 spike; if it
   fails, the screen path needs a different aiming mechanism and P5 changes shape.
-  **Half closed, 10 Sep 2026 (§10.9).** Taking the player's hands off the screen
-  works and is now shipped: `x11vnc -R viewonly` is proved against a live RFB
-  client through the real proxy, in both directions, with the picture still
-  flowing. What remains is the *aiming* half above -- whether `xdotool` plus
-  `gui.click_here()` can actually drive a DF menu under x11vnc -- and that is
-  still the P0 spike, now belonging to step 11.
+  **Closed, 10 Sep 2026 (§10.9, §10.10).** Both halves work. `-R viewonly` takes
+  the player's hands off the screen and gives them back, proved against a live
+  RFB client through the real proxy with the picture still flowing. And x11vnc
+  changes *neither* half of the aiming: its lock gates the client's input inside
+  x11vnc and leaves XTEST alone, so `xdotool` still aims and `gui.click_here()`
+  still presses -- with a client connected and draining, and the lock held. P5
+  keeps its shape. `dfk gui` and `dfk trade` are un-gated.
 - ~~RPC port enablement~~ — **closed, verified locally 10 Sep 2026.**
   `BUILDER.md` records that `DFHACK_PORT=5000` must be in the launcher env or DF
   opens no sockets; that is a property of the `/opt` launcher, which runs
@@ -1161,3 +1162,83 @@ to prevent. So the Worker refuses those two paths outright, before the request
 reaches the container at all. That refusal does not depend on any fact about the
 networking, and `tsc` checks it at tier 0. The loopback test stays as the second
 layer. `/api/status` is untouched, and it is where the browser reads the lock.
+
+## 10.10 What step 11 settled
+
+**The P0 spike, answered.** With a real VNC client connected and draining, and
+the screen lock held, both press mechanisms drove a live DF menu:
+
+| mechanism | what it is | under x11vnc + lock |
+|---|---|---|
+| `xdotool mousemove` + `gui.click_here()` | real pointer, then click where it is | works -- `hovering cell 69,1` then `focus: dwarfmode/Stocks` |
+| `gui.click_label()` (pure Lua) | writes `gps.mouse_*`, then clicks | works -- `activated "Stocks" at 69,1` |
+
+The reason is simple once seen: `-R viewonly` gates input *inside x11vnc*, on
+the path from the RFB socket to XTEST. It does not disable XTEST, so a local
+process injecting pointer events is unaffected. The lock and the aiming are on
+different sides of the same door.
+
+Checked, in the same breath, that the lock is held *while* the verb presses --
+polled from outside the verb, mid-run: `MID-VERB holder=agent viewonly:1`, and
+`holder=None viewonly:0` after. Taken-and-dropped-around-the-press is a weaker
+claim than held-during-it, and only the second one is worth anything.
+
+**The lock spans the verb, not the click.** `dfk gui flow a b c` takes once.
+Otherwise a player whose game was running gets paused and unpaused between every
+step of a sequence, which is worse than being locked out once and told about it.
+
+**Resetting to the top level on take was wrong, and shipping it would have made
+the trade path impossible.** The first version pushed DF back to the map before
+every press, on the reasoning that the agent should not click into a menu the
+player left half-open. But `dfk trade open` exists precisely to leave the depot
+sheet up for the next verb, and the reset closed it -- the second verb then
+reported, correctly and uselessly, that the control it wanted was not on screen.
+Caught by trying the sequence rather than by reading the code.
+
+What replaced it: screen verbs **chain**, and a verb that starts from something
+other than a top-level screen says so (`NOTE: starting from title/Settings...`).
+The risk that bought the reset is already covered -- a labelled click that cannot
+find its label reports the focus it *did* find, so a press into somebody's stray
+menu fails loudly with the evidence attached.
+
+The cost of that choice, and it is a real one: the lock spans a verb, not a
+sequence. Between two chained verbs the lock is off, so under co-play the player
+has the screen back -- including the sheet the agent left up -- for however long
+the model takes to decide on its next verb. Nothing corrupts; the next verb finds
+whatever the player did and fails honestly. But anything that must not be
+interrupted belongs in a single `dfk gui flow`, which holds the lock across all
+of its steps. One visible side effect: after a successful `dfk trade open` with a
+player connected, the next `dfk run` returns 4 and reports the player is most
+likely in a menu. It is the agent's own menu. The message hedges rather than
+claims, so it is not wrong, and it is not worth code to distinguish.
+
+**A verb that fails resets; a verb that succeeds does not.** Handing the player
+their input back inside a half-worked menu nobody meant to open is the exact
+accident the lock exists to prevent, and DF does not tick while a sheet is up,
+so the next `dfk run` would sit in it too.
+
+**Fail closed.** If the lock cannot be taken -- no server, or it will not answer
+-- the verb presses nothing, exits 3, and says `It did NOT happen`, which is the
+old gate's message and the old gate's strength. That is also the state the
+fortress test rig is in permanently (no server), which is why the refusal path
+is checked there and the success path in `test_integration.py` 5c.
+
+**A 409 can only be this turn's own leftovers.** The holder is only ever
+`agent`, and the server runs one turn at a time, so a lock already held means an
+earlier verb died without dropping. Reclaim it -- but say so, because that is a
+verb that stopped halfway through a menu.
+
+**Window lookup by name, not by pointer.** `gui_hover` found DF's window with
+`xdotool getmouselocation`, i.e. *whatever is under the pointer*. At `/opt`
+nothing but xdotool moves the pointer; under co-play the player parks it wherever
+they like, and on the root window the geometry read back is the display's rather
+than the game's. Here those are the same numbers -- DF is fullscreen at 0,0 --
+which is exactly the coincidence that breaks on the day the window size changes,
+the same day the hardcoded margin broke. Now: `xdotool search --name '^Dwarf
+Fortress$'`, with the old lookup as fallback.
+
+**What is still unproven.** `dfk trade open` against a caravan actually at a
+depot. The fixture fortress has none (`no caravan is on the map`), so the verb
+was only ever seen failing honestly -- which it did, naming the focus it reached
+and returning to the map. The mechanism underneath it is the same
+`gui.click_label()` proved above; the sequencing is not covered.

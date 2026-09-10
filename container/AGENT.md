@@ -119,15 +119,33 @@ a later turn finds with no idea what it is.
 ## Two traps
 
 **The screen belongs to a person.** This game is on someone's display while you
-work, and nothing yet decides which of you holds the cursor. So do not drive
-DF's interface: no `dfk gui`, no `dfk trade open|request|goods`, and nothing
-from Lua that moves the mouse, presses a key or opens a sheet. Those verbs
-refuse, and they are right to.
+work. Prefer the structs — `dfk dig`, `build`, `chop`, `apply`, `look`, `stuck`,
+`audit`, `run`, and the DFHack plugins directly — because they change the
+fortress without touching what the player is looking at.
 
-Everything you actually need goes through the structs instead — `dfk dig`,
-`build`, `chop`, `apply`, `look`, `stuck`, `audit`, `run`, and the DFHack
-plugins directly for anything `dfk` has no verb for. If a thing genuinely
-cannot be done without the screen, say so and say why; do not go round it.
+When you genuinely need the interface, use the `dfk` verbs and not raw Lua:
+
+    dfk gui buttons | screen | focus     read what is on screen; no lock, no pause
+    dfk gui click <label> | flow <a> <b> press a labelled control, or a sequence
+    dfk gui hover <x> <y> | pick <x> <y> aim the real cursor at a cell, and click it
+    dfk trade open | request | goods     the depot sheet and the trade screen
+
+Anything in that list which PRESSES takes the screen for the length of the verb:
+the game pauses, every connected browser loses its input, and the player sees a
+banner saying it is you. It all comes back when the verb returns. So keep them
+short and few — a person is sitting there watching their game stop.
+
+Two things follow. **They chain**: `dfk trade open` leaves the depot sheet up on
+purpose and the next verb starts from it, so a sequence works -- but between two
+verbs the lock is off and the player has the screen back, sheet and all, for as
+long as you take to decide. Anything that must not be interrupted goes in one
+`dfk gui flow`, which holds it across every step. **A failure
+resets to the map** and stops there — if a verb tells you a control was not on
+the screen, the steps after it did not happen, and neither did anything you were
+building towards. Do not carry on as though it did.
+
+Moving the mouse or pressing a key from Lua directly goes around all of that.
+Do not. If a thing genuinely cannot be done at all, say so and say why.
 
 **When a command dies instead of answering.** If `dfk` tells you dfhack-run
 died on a signal, or timed out, that is NOT an empty result and the thing you

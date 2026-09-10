@@ -142,6 +142,24 @@ except Exception as error:
 # doing it is the same code. Both write `driving`, which is cmd_run's local:
 # bash scopes dynamically, and one flag read in four places beats four copies
 # of the condition.
+# DF freezes while any menu, sheet or alert is on top, so a run launched from
+# inside a GUI never ticks even with pause_state false -- and a screen verb that
+# starts inside somebody else's half-open menu presses its first control in the
+# wrong place. Both want the same thing: get back to the map first.
+back_to_the_map() {
+    local _ f
+    for _ in 1 2 3; do
+        f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+        # Both top levels count. With no fortress loaded the title screen IS
+        # the top level, and treating it as a menu to be escaped would print a
+        # warning about nothing every time the harness clicks into a save.
+        case "$f" in dwarfmode/Default|title/Default) return 0 ;; esac
+        run_lua dfkit/toplevel >/dev/null 2>&1
+        sleep 0.4
+    done
+    return 1
+}
+
 take_the_clock() {
     run_lua dfkit/fastforward "${PLAY_FPS:-300}" >/dev/null
     run_lua dfkit/unpause >/dev/null || return 1
@@ -177,14 +195,7 @@ cmd_run() {   # advance N game days
     # pause_state. See EXECUTIVE-CORE.md 1 and 10.9.
     owner=$(time_owner); driving=0
     if [ "$owner" = agent ]; then
-        # DF freezes while any menu/sheet/alert is on top, so a run launched from
-        # inside a GUI never ticks even with pause_state false. Get back to the map.
-        for _ in 1 2 3; do
-            f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
-            [ "$f" = "dwarfmode/Default" ] && break
-            run_lua dfkit/toplevel >/dev/null 2>&1
-            sleep 0.4
-        done
+        back_to_the_map
     fi
     # Do NOT truncate the feed: other readers (the narrator) track offsets into
     # it. Remember where we started instead.
@@ -428,43 +439,123 @@ cmd_pending() {
 # The verbs below do not read the game, they drive its interface: they move the
 # real cursor, open sheets, and press controls. This harness streams that same
 # interface to a browser, so a person may have their hands on it at the moment a
-# turn decides to open the trade screen -- and there is nothing yet that decides
-# which of them holds the cursor.
+# turn decides to open the trade screen. Two cursors on one menu is not a race
+# that ends in a wrong click -- it ends in a half-worked menu that reads
+# afterwards like nothing was attempted.
 #
-# The lock they were waiting for now exists -- `dfk screen take` pauses the game
-# and locks every connected browser out of the input (server.py's Screen). What
-# does NOT exist yet is the other half: whether `xdotool` plus
-# `gui.click_here()` can actually drive a DF menu under x11vnc has never been
-# tested, and a screen verb that half-works is worse than one that says no,
-# because it fails in a way neither the player nor the agent can see.
+# So every pressing verb runs inside the lock: pause the game, lock every
+# connected browser out of the input, get back to the map, do the work, and give
+# it all back. The lock spans the VERB and not the step -- `dfk gui flow a b c`
+# takes once -- because a player whose game was running would otherwise be
+# paused and unpaused between every click.
 #
-# This is not a boundary. The agent has bash and can call `dfkit/guipoke`
-# itself. It is honest advertising: AGENT.md does not offer these, and this is
-# what a turn meets if it reaches for one anyway.
-screen_gated() {
-    echo "ERROR: \`$*\` drives DF's own interface, and this harness cannot do" >&2
-    echo "  that yet: taking the screen works, but nothing here can be trusted" >&2
-    echo "  to press a control once it has it. It did NOT happen." >&2
+# That this works at all under x11vnc was the open question step 10 left. It is
+# answered: with a real VNC client connected and draining, and the lock held,
+# both press mechanisms drive a live DF menu. `-R viewonly` gates the CLIENT's
+# input at x11vnc and leaves XTEST alone, so `xdotool` still aims the pointer
+# and `gui.click_here()` still presses. See EXECUTIVE-CORE.md 10.10.
+with_screen() {   # with_screen <why> <command> [args...]
+    local why="$1"; shift
+    local err
+    if ! err=$(server_post /api/screen/take "$why" 2>&1 >/dev/null); then
+        # A 409 can only be this turn's own leftovers: the holder is only ever
+        # the agent, and the server runs one turn at a time. Reclaim it rather
+        # than refusing -- but say so, because a lock nobody dropped is a verb
+        # that died halfway through a menu, and that is worth seeing.
+        if printf '%s' "$err" | grep -q 'already held by agent'; then
+            echo "NOTE: the screen was still held from earlier in this turn." >&2
+            echo "      Something before this did not finish. Reclaiming it." >&2
+            server_post /api/screen/drop '' >/dev/null 2>&1
+            err=$(server_post /api/screen/take "$why" 2>&1 >/dev/null) || { screen_refused "$err"; return 3; }
+        else
+            screen_refused "$err"
+            return 3
+        fi
+    fi
+    # SAY what screen this is starting from, do not reset it.
+    #
+    # Resetting was the first version and it was wrong: `dfk trade open` exists
+    # to leave the trade sheet up so the next verb can act on it, and a verb that
+    # slams back to the map first makes that sequence impossible -- the second
+    # verb closes what the first one opened and then reports that the control it
+    # wanted is not on screen. Screen verbs CHAIN inside a turn.
+    #
+    # The risk that bought the reset -- pressing blind into a menu the player
+    # left half-open -- is already covered by the verbs themselves: a labelled
+    # click that cannot find its label says so AND names the focus it found.
+    # This note is what makes that message legible when it happens.
+    local at
+    at=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+    case "$at" in
+      dwarfmode/Default|title/Default|'') ;;
+      *) echo "NOTE: starting from \`$at\`, which is not the top level." >&2 ;;
+    esac
+    "$@"
+    local rc=$?
+    # A verb that SUCCEEDED is allowed to leave a sheet open -- `dfk trade open`
+    # exists to do exactly that, and the next verb in the turn needs it. A verb
+    # that FAILED is not: handing the player their input back inside a half-
+    # worked menu nobody meant to open is the accident this lock exists to
+    # prevent, and DF does not tick while a sheet is up, so the next `dfk run`
+    # would sit in it too.
+    [ "$rc" -eq 0 ] || back_to_the_map || true
+    if ! server_post /api/screen/drop '' >/dev/null 2>&1; then
+        echo "WARNING: the work is done but the screen lock did NOT come off." >&2
+        echo "         The player's input is still off. \`dfk screen drop\`." >&2
+        return 1
+    fi
+    return $rc
+}
+
+# Fail CLOSED, and with the old gate's strength. A verb that cannot take the
+# screen must not press anything, and must not read afterwards like it tried.
+screen_refused() {   # screen_refused [why the lock would not move]
+    echo "ERROR: \`${DFK_LINE:-this verb}\` drives DF's own interface, and the screen" >&2
+    echo "  could not be taken, so it was NOT attempted. Nothing on the screen" >&2
+    echo "  moved and no control was pressed. It did NOT happen." >&2
+    [ -n "${1:-}" ] && echo "  The lock said: $1" >&2
     echo "  Everything that reads or designates through the structs still works" >&2
     echo "  -- dig, build, chop, apply, look, stuck, audit, run." >&2
-    return 3
+    return 0
 }
 
 cmd_trade() {
     case "${1:-status}" in
-      # Pure struct reads: the depot, the caravans, and why trading is blocked.
-      # Nothing here touches the screen, so nothing here is gated.
+      # A pure struct read: the depot, the caravans, and why trading is blocked.
+      # Nothing here touches the screen, so nothing here takes the lock. Pausing
+      # somebody's game to read them a number would be absurd.
       status) run_lua dfkit/trade status ;;
-      open|request|goods) screen_gated "dfk trade $1" ;;
-      *) echo "usage: dfk trade status   (open|request|goods need the screen)" >&2; return 2 ;;
+      open)   with_screen "opening the trade depot" trade_open ;;
+      request|goods) with_screen "at the trade depot" run_lua dfkit/trade "$1" ;;
+      *) echo "usage: dfk trade status|open|request|goods" >&2; return 2 ;;
     esac
 }
 
-# UNREACHABLE UNTIL THE CURSOR LOCK LANDS. `cmd_gui` refuses (see
-# screen_gated), so nothing calls these two. They are kept rather than
-# deleted because the offset solve below is the expensive part of the screen
-# path and was worked out against a live game.
-#
+# Sequenced from bash: a script cannot wait for the game between clicks, so each
+# step is its own invocation with a frame in between. Every step is CHECKED --
+# the failure this guards is a depot sheet that never opened, followed by a
+# "Trade" click that lands on the map behind it.
+trade_open() {
+    run_lua dfkit/tradeopen >/dev/null 2>&1; sleep 0.8
+    run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.5
+    local f
+    f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+    case "$f" in
+      *TradeDepot*) ;;
+      *) echo "ERROR: the depot sheet did not open (focus: $f). Nothing was traded." >&2; return 1 ;;
+    esac
+    run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+    run_lua dfkit/guipoke click "| Trade" 2>&1; sleep 0.8
+    run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+    f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
+    if run_lua dfkit/istrading 2>/dev/null | grep -q 'TRADE OPEN'; then
+        echo "TRADE SCREEN OPEN (focus: $f)"
+    else
+        echo "ERROR: clicked Trade but the trade screen did not open (focus: $f)." >&2
+        return 1
+    fi
+}
+
 # Move the REAL mouse pointer onto a screen cell.
 #
 # Writing gps.mouse_* does not hover: DF overwrites it from its own pointer read
@@ -494,8 +585,16 @@ gui_hover() {   # gui_hover <cell-x> <cell-y>
     ch=$(printf '%s' "$cal" | sed -n 's/.*win=[0-9]*,\([0-9]*\).*/\1/p')
     [ -n "$cw" ] || { echo "ERROR: could not read DF's window size" >&2; return 1; }
 
+    # Ask for DF's window BY NAME, and fall back to whatever is under the
+    # pointer. The fallback is what this always did, and it is right only while
+    # DF fills the screen: under co-play the player parks the pointer wherever
+    # they like, and if that is the root window the geometry read back is the
+    # display's, not the game's. Here they happen to be the same numbers, which
+    # is exactly the kind of coincidence that breaks on the day the window size
+    # changes -- the same day the hardcoded margin broke.
     local wid geo wx wy ww wh
-    wid=$(DISPLAY="$disp" xdotool getmouselocation --shell 2>/dev/null | sed -n 's/^WINDOW=//p')
+    wid=$(DISPLAY="$disp" xdotool search --name '^Dwarf Fortress$' 2>/dev/null | head -1)
+    [ -n "$wid" ] || wid=$(DISPLAY="$disp" xdotool getmouselocation --shell 2>/dev/null | sed -n 's/^WINDOW=//p')
     geo=$(DISPLAY="$disp" xdotool getwindowgeometry "$wid" 2>/dev/null)
     wx=$(printf '%s' "$geo" | sed -n 's/.*Position: \([0-9-]*\),.*/\1/p')
     wy=$(printf '%s' "$geo" | sed -n 's/.*Position: [0-9-]*,\([0-9-]*\) .*/\1/p')
@@ -535,7 +634,48 @@ gui_pick() {    # gui_pick <cell-x> <cell-y>
 }
 
 cmd_gui() {
-    screen_gated "dfk gui ${1:-}"
+    case "${1:-buttons}" in
+      # Reads. These look at the rendered screen and press nothing, so they do
+      # not take the lock: the agent has to be able to SEE a menu -- the
+      # player's menu included -- without stopping their game to do it.
+      buttons|screen|focus) run_lua dfkit/guipoke "$@" ;;
+
+      hover)  shift; with_screen "aiming at the interface" gui_hover "$@" ;;
+      pick)   shift; with_screen "driving the interface" gui_pick "$@" ;;
+      dismiss) with_screen "clearing a popup" run_lua dfkit/guipoke dismiss ;;
+      building) with_screen "opening a building" run_lua dfkit/guipoke "$@" ;;
+      flow)   shift; with_screen "driving the interface" gui_flow "$@" ;;
+      click)  shift; with_screen "pressing a control" gui_click "$@" ;;
+      *) echo "usage: dfk gui buttons|screen|focus|hover|pick|click|flow|dismiss|building" >&2
+         return 2 ;;
+    esac
+}
+
+# A popup between the agent and the control it means to press is the ordinary
+# case, not the exception, so clear one before every press. It has to be its own
+# invocation: the rendered screen does not refresh until the next frame, so
+# dismissing and then searching in one call reads stale tiles.
+gui_click() {
+    run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
+    run_lua dfkit/guipoke click "$@"
+}
+
+# Each step is its own invocation, for the same reason. Stops at the first step
+# that does not take: the whole point of a flow is that step 3 means nothing if
+# step 2 landed on the wrong thing.
+gui_flow() {
+    local step out ok=1
+    for step in "$@"; do
+        out=$(gui_click "$step" 2>&1)
+        printf '%s\n' "$out"
+        if printf '%s' "$out" | grep -q 'DFKIT-ERROR'; then
+            echo "  flow stopped at: $step -- the steps after it did NOT happen." >&2
+            ok=0; break
+        fi
+        sleep 0.6
+    done
+    [ "$ok" = 1 ] || return 1
+    echo "flow complete"
 }
 
 cmd_chop() {
@@ -687,6 +827,11 @@ cmd_apply() {  # cmd_apply run|undo <blueprint> [x,y,z] [extra args]
 # is active, and that is plumbing the player-facing model should never have to
 # hold. Entries are stamped with the in-game date, not the wall clock - the
 
+# What the agent actually typed, for the one message that has to quote it back:
+# a screen verb that refused. `$@` inside the helper is the shell function it
+# was about to call, which names nothing the agent would recognise.
+DFK_LINE="dfk $*"
+
 case "${1:-help}" in
     status)   shift; run_lua dfkit/status ;;
     dwarves)  shift; run_lua dfkit/dwarves ;;
@@ -737,7 +882,14 @@ dfk - control the fortress.
   dfk dig home        carve a stairway down and a hall - START HERE
   dfk dig deeper <n>  extend the stairway n levels further down
   dfk trade status    the depot, the caravans, and what is blocking a trade
-                      (request/open/goods drive the screen: not available yet)
+  dfk trade open      open the depot sheet and the trade screen
+  dfk trade request|goods   ask for the broker, or pick goods to haul
+  dfk gui buttons|screen|focus   read what is on DF's own screen
+  dfk gui click <label> | flow <a> <b> ...   press a control, or a sequence
+  dfk gui hover <x> <y> | pick <x> <y>       aim the real cursor, and click it
+  dfk screen take|drop|status   who holds the screen (the verbs above do this
+                      for themselves: the game pauses and the player's input
+                      goes off for as long as the verb runs)
   dfk build <thing>   build it: depot still farm carpenter mason craftsdwarf
                       kitchen butcher fishery smith  (finds a spot for you)
   dfk chop [n]        cut down n nearby trees - THE way to get logs

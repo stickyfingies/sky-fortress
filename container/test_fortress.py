@@ -220,19 +220,31 @@ async def main():
 
     # THE SCREEN VERBS REFUSE, and refuse audibly.
     #
-    # A person may be looking at this game through the browser, and nothing yet
-    # decides which of them holds the cursor. Until that lands, a verb that
-    # drives DF's interface must fail in a way both the agent and the log can
-    # see -- the failure mode being guarded is a half-worked menu that reads
-    # afterwards like nothing was attempted.
-    for verb in (('gui', 'buttons'), ('trade', 'open'), ('trade', 'request')):
+    # A person may be looking at this game through the browser, so every verb
+    # that drives DF's interface takes the screen lock first. This rig has no
+    # server, so there is no lock to take -- which makes it the right place to
+    # prove the OTHER half: that a verb which cannot take the screen presses
+    # nothing and says so. The failure mode being guarded is a half-worked menu
+    # that reads afterwards like nothing was attempted.
+    #
+    # The success path needs a server and a live client, and is checked in
+    # test_integration.py 5c.
+    for verb in (('gui', 'pick', '10', '10'), ('gui', 'click', 'Stocks'),
+                 ('trade', 'open'), ('trade', 'request')):
         code, text = dfk_full(*verb)
-        check(f'`dfk {" ".join(verb)}` refuses while the screen is shared',
-              code != 0 and 'did NOT happen' in text, f'rc={code}: {text.strip()[:120]}')
-    # ...and the struct-path half of the same verb still answers.
+        check(f'`dfk {" ".join(verb)}` refuses when the screen cannot be taken',
+              code == 3 and 'did NOT happen' in text, f'rc={code}: {text.strip()[:120]}')
+    focus_after = dfhack.strip(await dfhack.run('dfkit/guipoke', 'focus')).strip()
+    check('and nothing was pressed: the game is still on the map',
+          focus_after == 'dwarfmode/Default', focus_after)
+    # ...and the halves of those verbs that only READ still answer, without a
+    # lock and without stopping anybody's game.
     code, text = dfk_full('trade', 'status')
     check('`dfk trade status` still reads the game', 'did NOT happen' not in text,
           text.strip().splitlines()[:1])
+    code, text = dfk_full('gui', 'buttons')
+    check('`dfk gui buttons` still reads the screen',
+          code == 0 and 'did NOT happen' not in text, text.strip().splitlines()[:1])
 
     # The agent's one-way channel out. It was dispatched but never defined in
     # the port, so every `dfk report` died with "cmd_report: command not found".
