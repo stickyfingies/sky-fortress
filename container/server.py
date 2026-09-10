@@ -1,6 +1,7 @@
 import asyncio
 import ctypes
 from contextlib import suppress
+import grp
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,19 @@ STOPPABLE = {'ready', 'backed-up', 'parked', 'restore-failed'}
 # Disk holds progress R2 lacks. Stopping loses it, so hold the container up --
 # but the Worker bounds how long, because an unbounded hold is an unbounded bill.
 HOLDING = {'backup-failed', 'crashed'}
+# The agent's key, and where it has to end up.
+#
+# The platform hands secrets to the container as environment variables, which
+# means they arrive on THIS process. The agent runs as a different user and
+# cannot read this process's environment, so the key is written once to a file
+# that user can read -- and then removed from os.environ, because everything DF
+# and the agent are launched with inherits from here, and a key in the game's
+# environment is a key in every crash dump and every `ps e`.
+#
+# What this does not do: hide the key from the agent. It has arbitrary code
+# execution inside DF via `dfhack-run lua`, and DF runs as a user in the same
+# group. See EXECUTIVE-CORE.md 2.4.
+KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/run/harness/openrouter.key'))
 # How long after the last viewer leaves before saving and parking the fortress.
 # A closed tab, a suspended laptop and a dropped connection look identical at
 # the socket, so give a real person time to come back before acting.
@@ -297,7 +311,34 @@ async def home(request):
     return web.FileResponse('/app/index.html', headers={'Cache-Control': 'no-store'})
 
 
+def place_api_key():
+    """Move OPENROUTER_API_KEY out of this process's environment and into a
+    file the agent's user can read. Returns whether a key was found."""
+    key = os.environ.pop('OPENROUTER_API_KEY', None)
+    if not key:
+        print('No OPENROUTER_API_KEY; turns will refuse to run.', flush=True)
+        return False
+    KEYFILE.parent.mkdir(parents=True, exist_ok=True)
+    # 0o640 and the group the agent is in: readable by the agent, by nobody
+    # else. Written before the mode is set would leave a window at 0o644.
+    handle = os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+    with os.fdopen(handle, 'w') as out:
+        out.write(key)
+    try:
+        os.chown(KEYFILE, -1, grp.getgrnam('harness').gr_gid)
+    except KeyError:
+        # A checkout rather than the image. One principal, so 0o640 owned by
+        # this user is already exactly right.
+        pass
+    return True
+
+
 async def launch(app):
+    # Both principals write under the harness directory, which is setgid to the
+    # group they share. setgid fixes the GROUP and not the MODE, so without this
+    # DF's Lua writes the anchor 0o644 and the agent cannot update it.
+    os.umask(0o002)
+    place_api_key()
     children = []
     children.append(await asyncio.create_subprocess_exec('Xvfb', ':99', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'))
     for _ in range(100):

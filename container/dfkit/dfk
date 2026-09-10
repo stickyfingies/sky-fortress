@@ -219,6 +219,33 @@ REPORTS=$(fortpath harness-reports.md)
 # Nobody is listening while the game runs. So this returns immediately, says so
 # in the words the agent reads back, and collects the context itself: the game
 # date, the screen, and what is currently failing, so the report is useful
+# without a reply.
+#
+# The fortress name is not recorded: one container runs one fortress, so the
+# file is already about the only one there is (EXECUTIVE-CORE.md 2.1).
+cmd_report() {
+    local msg="$*"
+    [ -n "$msg" ] || { echo "usage: dfk report <what went wrong>" >&2; return 2; }
+    local when focus
+    when=$(run_lua dfkit/status 2>/dev/null | sed -n 's/^DATE: //p')
+    focus=$(run_lua dfkit/guipoke focus 2>/dev/null | sed -n 's/^FOCUS: //p' | head -1)
+    {
+        printf '\n---\n\n## %s\n\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
+        [ -n "$when" ] && printf -- '- **when:** %s\n' "$when"
+        [ -n "$focus" ] && printf -- '- **screen:** `%s`\n' "$focus"
+        printf -- '- **status:** unreviewed\n\n'
+        printf '%s\n' "$msg"
+        local st; st=$(run_lua dfkit/stuck 2>/dev/null | head -14)
+        if printf '%s' "$st" | grep -q 'KEEP FAILING'; then
+            printf '\n<details><summary>what was failing at the time</summary>\n\n```\n%s\n```\n</details>\n' "$st"
+        fi
+    } >> "$REPORTS" || { echo "ERROR: could not write $REPORTS" >&2; return 1; }
+    # The wording matters more than the mechanism.
+    echo "Filed to $REPORTS."
+    echo "Nobody is reading it while you play, and nothing about the harness will"
+    echo "change during this game. Do not wait for a reply and do not file it again."
+    echo "Carry on and work around the problem as best you can."
+}
 
 cmd_pending() {
     require_site || return 1

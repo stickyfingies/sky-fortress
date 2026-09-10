@@ -61,7 +61,15 @@ docker run --rm cloud-fortress:local python3 /app/test_saves.py
 npm run dev
 ```
 
-`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — with DF and HTTP stubbed out; run either with `docker run --rm cloud-fortress:local python3 /app/test_turns.py`. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump:
+`test_saves.py` covers chunking, checksums and commit-last publishing in isolation. `test_turns.py` covers the park lifecycle — what keeps a container alive and what lets it go — with DF and HTTP stubbed out; run either with `docker run --rm cloud-fortress:local python3 /app/test_turns.py`.
+
+`test_agent.py` covers the line between the agent and the harness. There are two unprivileged users in this image on purpose — DF runs as `dwarf`, the model runs as `agent`, and they share the `harness` group and one directory — because an agent given nowhere to put a throwaway script once wrote 23 of them into `dfhack-config/scripts/` in 23 minutes, and every one became a DFHack command the next turn inherited. It asserts the refusals from the agent's side and the sharing from both sides, and that a turn with no key stops loudly and still does its housekeeping. It calls no model, so it costs nothing:
+
+```sh
+docker run --rm --user root cloud-fortress:local python3 /app/test_agent.py
+```
+
+It runs as root, which neither principal is, so that a refusal is a refusal by the filesystem rather than by `sudo`. `test_integration.py` runs the server against a real DF + DFHack process and a stub R2, and is the check that matters after a version bump:
 
 ```sh
 docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 \
@@ -77,13 +85,17 @@ docker run --rm -e SAVE_URL=http://127.0.0.1:8090 \
   python3 /app/test_fortress.py
 ```
 
-`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged. It fails loudly without a fixture rather than skipping.
+`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that the `dfeval` Lua bridge and the turn's scratch script path work against it, that `dfk report` files, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged *and still writable by both principals*. It fails loudly without a fixture rather than skipping.
+
+That last one is worth its own line. A restore runs as one user, `tarfile` extracting unprivileged cannot set ownership, and the `data` filter strips setgid — so a restore quietly hands the whole harness directory to whoever ran it. Nothing shows at restore time. It surfaces one turn later as an agent that can read the fortress's anchor and not update it, on a fortress that worked perfectly before it was put away. `saves.regroup_harness()` puts it back and the test asserts it did.
 
 ### Not covered by automated tests
 
 DF still has no headless world generation or embark, so no test here *creates* a fortress — `test_fortress.py` restores one instead, which covers everything that needed a loaded map. The `quicksave` path with a fortress loaded is now tested, so the play-test this section used to demand is no longer the only evidence.
 
-What remains untested is the part with a person in it: that closing the last tab parks a **real** fortress and produces a snapshot that restores, end to end through the deployed service. `dfhack.py` fails closed if that misbehaves — an unconfirmed save leaves DF running rather than shutting it down — and the round trip is covered against a fixture, but neither is the same as watching it happen once.
+**No test calls a model.** `test_agent.py` proves a turn refuses without a key and stops loudly; running `play` against a deliberately bogus key was used by hand to confirm the whole chain — `sudo` to the agent, the scratch directory, the pinned session directory, the extension loading, OpenRouter answering 401 — but a turn that actually plays spends real credit and is not something a suite should do on its own.
+
+What else remains untested is the part with a person in it: that closing the last tab parks a **real** fortress and produces a snapshot that restores, end to end through the deployed service. `dfhack.py` fails closed if that misbehaves — an unconfirmed save leaves DF running rather than shutting it down — and the round trip is covered against a fixture, but neither is the same as watching it happen once.
 
 The latest Wrangler local outbound proxy timed out on this machine. The standalone Docker harness in `scripts/local-container.py` was used to test DF separately; the deployed Cloudflare outbound handler was verified through the live service's successful initial R2 lookup.
 

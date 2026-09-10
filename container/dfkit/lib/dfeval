@@ -1,14 +1,19 @@
 #!/bin/bash
 # Builder-mode Lua bridge: reads Lua on stdin, runs it inside DF, prints output.
 # `p(...)` is in scope as a tab-joined print helper.
-#   echo 'p(df.global.cur_year_tick)' | /opt/dfkit/lib/dfeval
+#   echo 'p(df.global.cur_year_tick)' | /app/dfkit/lib/dfeval
 # Uses a private temp file per invocation: a shared path lets concurrent callers
 # overwrite each other's code and execute the wrong thing inside the game.
-cd /opt/dwarf-fortress || exit 1
+#
+# The temp file is deliberately world-readable and deliberately in /tmp: the
+# agent writes it and the GAME reads it, and those are two different uids
+# (EXECUTIVE-CORE.md 2.4). A file under $HOME or mode 600 would be invisible to
+# DF and every eval would die with "file not found" from inside the game.
+cd "${DF_ROOT:-/opt/df}" || exit 1
 IN=$(mktemp /tmp/dfin.XXXXXX.lua) || exit 1
 chmod 644 "$IN"
 cat > "$IN"
 trap 'rm -f "$IN"' EXIT
 ./dfhack-run cl/e "$IN" 2>&1 \
-  | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' \
+  | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' -e '/_S_create_c_locale/d' \
   | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; }

@@ -759,3 +759,79 @@ every verb was a C++ locale complaint rather than the answer, and any caller
 reading line 1 got the warning. `dfhack.py` already dropped it; `dfk` does now
 too. Cosmetic, except that the audience for verb output is a model reading it
 literally.
+
+### 10.5 The privilege boundary is real, and it stops at the shell
+
+Step 6 gives the image three principals: `dwarf` runs DF and the server, `agent`
+runs the model, and `harness` is the group they share so they can both write one
+directory. `sudo` grants `dwarf` exactly one thing — running `/app/dfkit/play`
+as `agent` — and `test_agent.py` asserts both halves: the agent cannot write
+`/app`, cannot add a script to `dfhack-config/scripts/`, and cannot move that
+directory out from under DFHack; and either principal can update a file the
+other one wrote.
+
+**What it does not close, and must not be described as closing:** `dfhack-run
+lua` is arbitrary code execution *inside the DF process*, which is `dwarf`. An
+agent that means to edit the harness can still do it that way, and so can it
+read the API key. Closing that would mean restricting the DFHack RPC surface,
+and DFHack is the agent's entire medium — the harness's own rule is that a
+missing `dfk` verb is a fact about `dfk` and not about the game.
+
+So the honest claim is narrower than §2.4 implied: this closes the **accidental**
+path, which is the one with an incident behind it (JOURNAL 58 — 23 throwaway
+scripts written into the harness's script directory in 23 minutes, plus an
+in-place edit to a harness script, because the agent had nowhere else to put
+them). It does not make the agent untrusted code. The scratch directory, added
+**search-last** so it can add names and never replace them, is what actually
+removes the reason to reach for the harness directory in the first place.
+
+The API key gets the same treatment and the same caveat. The platform hands
+secrets to the container as environment variables, so the key arrives on the
+server's process; `server.py` writes it once to a file only the shared group can
+read and then removes it from `os.environ`, before anything else is spawned, so
+it is not in DF's environment or in any child's. That is worth doing — it keeps
+the key out of crash dumps, `ps e` and argv — and it is not the same as hiding
+it from the agent.
+
+### 10.6 A restore quietly un-shares the shared directory
+
+The one genuinely new failure mode the second principal introduces, and it is
+invisible at the moment it happens.
+
+`tarfile` extracting as a non-root user cannot set ownership, so everything a
+restore writes comes back owned by whoever ran it; the `data` filter
+deliberately strips setgid, so the directory stops fixing the group on what is
+written *later*; and at the default `umask` of 022 a file lands mode 644. Each
+of those is individually reasonable. Together they mean a restored fortress has
+a harness directory the agent can read and cannot write.
+
+Nothing fails at restore time. It surfaces one turn later, on a fortress that
+worked perfectly before it was put away, as an agent that can read the anchor
+and not update it — which is exactly the class of silent-state bug §10.1 was
+about. `saves.regroup_harness()` repairs group, mode and setgid after every
+restore, `server.py` and `play` both set `umask 002`, and `test_fortress.py`
+asserts all three properties after the round trip. Deleting the repair call
+fails that test.
+
+Two smaller things fell out of building it:
+
+- **`dfk report` was dispatched but never defined.** The port carried the
+  `report)` case and the whole comment block above `cmd_report` and dropped the
+  function body, so every call would have died with `cmd_report: command not
+  found` — from inside the agent's one channel for saying the tooling is broken.
+- **`dfeval` and `dfscreen` were vendored, not ported.** Both still pointed at
+  `/opt/dwarf-fortress` and `/opt/dfkit`, so both exited immediately. `dfeval`
+  is what `AGENT.md` tells the agent to fall back to *when `dfhack-run` dies*,
+  which means a broken one would only have been discovered at the moment
+  everything else had already failed. Both are now covered by `test_fortress.py`
+  against a live fortress.
+- **The session pruning was dead code.** `play` bounds both the scratch
+  directories and the session transcripts at the last 20, because both now ride
+  in every R2 snapshot — unbounded growth here is unbounded growth in the backup
+  path. One `ls -1dt "$dir"/*/` did both, and `*/` matches only directories: pi
+  writes each session as a *flat* `.jsonl` file, so the transcripts were never
+  pruned at all. `ls` said so, on the stderr the line redirected to `/dev/null`.
+  Sessions now get their own glob, housekeeping runs *before* the key check so a
+  container with no model still tidies up, and `test_agent.py` seeds 25 of each
+  and asserts 20 survive — which is testable precisely because it no longer
+  needs a key.

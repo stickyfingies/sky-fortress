@@ -1,5 +1,6 @@
 """Immutable chunked snapshots; publish latest only after every upload succeeds."""
 import hashlib
+import grp
 import json
 import os
 from pathlib import Path
@@ -123,5 +124,48 @@ async def restore():
                     if not (member.isfile() or member.isdir()):
                         raise ValueError('Save archive contains a link or special file')
                 tar.extractall(ROOT, members=members, filter='data')
+    regroup_harness()
     manifest.setdefault('origin', 'clean-exit')  # snapshots predating origin
     return manifest
+
+
+def regroup_harness():
+    """Give the restored harness directory back to the shared group.
+
+    Two principals write here -- the game as `dwarf`, the agent as `agent` --
+    and they share only the `harness` group (see the Dockerfile). A restore
+    undoes that: tarfile extracting as a non-root user cannot set ownership, so
+    every file comes back owned by whoever ran the restore, and the `data`
+    filter deliberately strips the setgid bit that would have fixed the group on
+    anything written afterwards.
+
+    Nothing about that is visible at restore time. It surfaces one turn later as
+    an agent that can read the fortress's anchor and not update it, on a
+    fortress that worked perfectly before it was put away.
+    """
+    try:
+        gid = grp.getgrnam('harness').gr_gid
+    except KeyError:
+        # No such group: this is a checkout, not the image. One principal, so
+        # there is nothing to share and nothing to repair. Say so rather than
+        # returning silently, so a container that somehow lost the group does
+        # not look like a normal restore.
+        print('No `harness` group; leaving restored ownership alone.', flush=True)
+        return
+    root = ROOT / HARNESS
+    if not root.is_dir():
+        return
+    # Only what is actually wrong. Everything a restore writes is owned by this
+    # process, so it is all chownable -- but a file some other principal made
+    # since is not, and failing the whole restore over one of those would trade
+    # a quiet problem for a loud unrelated one. Anything already correct is left
+    # alone, and anything wrong that cannot be fixed still raises.
+    for path in [root, *root.rglob('*')]:
+        mode = path.stat().st_mode
+        # g+w on everything; setgid on directories, so that what the OTHER
+        # principal creates here later lands in the shared group too.
+        want = (mode & 0o7777) | (0o2070 if path.is_dir() else 0o060)
+        if path.stat().st_gid != gid:
+            os.chown(path, -1, gid)
+        if mode & 0o7777 != want:
+            os.chmod(path, want)

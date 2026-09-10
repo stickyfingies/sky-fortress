@@ -20,7 +20,7 @@ Needs a fixture: FIXTURE=/path/to/save.tar.gz inside the container, holding one
 save folder. It fails loudly without one rather than skipping -- a test that
 quietly does nothing is the failure this project exists to avoid.
 """
-import asyncio, json, os, re, shutil, subprocess, sys, tarfile
+import asyncio, grp, json, os, re, shutil, stat as statmod, subprocess, sys, tarfile
 from pathlib import Path
 from aiohttp import web
 
@@ -91,6 +91,11 @@ async def main():
               flush=True)
         return 2
 
+    # As server.py does before it spawns anything. DF's Lua writes the anchor,
+    # the agent updates it, and they are different users sharing one group; at
+    # the default 022 the second one to touch a file cannot write it.
+    os.umask(0o002)
+
     await stub_r2()
     save_root = saves.ROOT / saves.SAVE
     save_root.mkdir(parents=True, exist_ok=True)
@@ -128,6 +133,51 @@ async def main():
     anchor = anchor_file.read_text() if anchor_file.is_file() else ''
     check('dfk look reads the anchor back', 'ANCHOR:' in dfk('look'), dfk('look').splitlines()[:1])
 
+    # 2b. the Lua bridge and the agent's scratch path.
+    #
+    # dfeval is what the agent is told to fall back to when dfhack-run dies, so
+    # a broken one is only discovered at the moment everything else has already
+    # failed. It was vendored with its /opt working directory intact and would
+    # have exited 1 on every call here.
+    evaluated = subprocess.run(['/app/dfkit/lib/dfeval'], input='p(6*7)\n',
+                               capture_output=True, text=True, timeout=60)
+    check('the dfeval bridge answers from inside the game', '42' in evaluated.stdout,
+          (evaluated.stdout + evaluated.stderr).strip()[:120])
+    screen = subprocess.run(['/app/dfkit/lib/dfscreen'], capture_output=True,
+                            text=True, timeout=60)
+    check('dfscreen renders the tile buffer', 'focus:' in screen.stdout,
+          (screen.stdout + screen.stderr).strip().splitlines()[:1])
+
+    # The turn's scratch directory, added SEARCH-LAST. Search-first would let a
+    # scratch dfkit/status.lua answer `dfk status`, which is the harness lying
+    # to the player through the search path.
+    scratch = saves.ROOT / saves.HARNESS / 'scratch' / 'probe'
+    scratch.mkdir(parents=True, exist_ok=True)
+    (scratch / 'probeonly.lua').write_text('print("SCRATCH-RAN")\n')
+    (scratch / 'status.lua').write_text('print("SHADOWED")\n')
+    added = subprocess.run(['/app/dfkit/lib/dfeval'], text=True, capture_output=True,
+                           timeout=60,
+                           input=f'print(dfhack.internal.addScriptPath("{scratch}", false))\n')
+    check('a scratch directory can be added to the script path', 'true' in added.stdout,
+          added.stdout.strip()[:120])
+    ran = dfhack.strip(await dfhack.run('probeonly'))
+    check('a script written in scratch is runnable', 'SCRATCH-RAN' in ran, ran[:120])
+    check('a scratch script cannot shadow a real verb',
+          'DATE:' in dfk('status'), dfk('status').splitlines()[:1])
+    removed = subprocess.run(['/app/dfkit/lib/dfeval'], text=True, capture_output=True,
+                             timeout=60,
+                             input=f'print(dfhack.internal.removeScriptPath("{scratch}"))\n')
+    check('the scratch directory comes back off the path again', 'true' in removed.stdout,
+          removed.stdout.strip()[:120])
+    shutil.rmtree(scratch)
+
+    # The agent's one-way channel out. It was dispatched but never defined in
+    # the port, so every `dfk report` died with "cmd_report: command not found".
+    reports = saves.ROOT / saves.HARNESS / 'harness-reports.md'
+    filed = dfk('report', 'the probe filed this')
+    check('dfk report files a harness issue', reports.is_file() and
+          'the probe filed this' in reports.read_text(), filed.strip().splitlines()[:1])
+
     # 3. quicksave WITH a fortress loaded -- the path the README leaves untested
     try:
         origin = await dfhack.save_now()
@@ -158,6 +208,25 @@ async def main():
     check('the anchor survived the round trip unchanged',
           anchor_file.is_file() and anchor_file.read_text() == anchor,
           f'{anchor!r} -> {anchor_file.read_text() if anchor_file.is_file() else None!r}')
+
+    # 5. and it came back SHARED.
+    #
+    # tarfile extracting as a non-root user cannot set ownership, and the `data`
+    # filter strips the setgid bit, so a restore quietly hands the whole harness
+    # directory to whoever ran it. Nothing shows at restore time: it surfaces one
+    # turn later as an agent that can read the fortress's anchor and not update
+    # it, on a fortress that worked perfectly before it was put away.
+    harness_gid = grp.getgrnam('harness').gr_gid
+    restored = [saves.ROOT / saves.HARNESS, anchor_file]
+    check('the restored harness directory belongs to the shared group',
+          all(p.stat().st_gid == harness_gid for p in restored),
+          str([(p.name, grp.getgrgid(p.stat().st_gid).gr_name) for p in restored]))
+    check('the restored harness state is writable by both principals',
+          all(p.stat().st_mode & statmod.S_IWGRP for p in restored),
+          str([(p.name, oct(p.stat().st_mode)) for p in restored]))
+    check('the restored harness directory is setgid again',
+          bool((saves.ROOT / saves.HARNESS).stat().st_mode & statmod.S_ISGID),
+          oct((saves.ROOT / saves.HARNESS).stat().st_mode))
 
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nALL CHECKS PASSED', flush=True)
     return 1 if fails else 0
