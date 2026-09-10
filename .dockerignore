@@ -1,0 +1,5 @@
+*
+!container/
+!container/**
+!Dockerfile
+container/__pycache__

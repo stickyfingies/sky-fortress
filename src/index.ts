@@ -1,0 +1,138 @@
+import { Container } from '@cloudflare/containers';
+export { ContainerProxy } from '@cloudflare/containers';
+
+// Idle periods to hold a container whose disk has progress R2 lacks. At the
+// 5m sleepAfter below this is roughly an hour for a retry or a person to land.
+const HOLD_LIMIT = 12;
+
+export class Fortress extends Container<Env> {
+  defaultPort = 8080;
+  sleepAfter = '5m';
+  enableInternet = false;
+
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === '/websockify') {
+      await this.startAndWaitForPorts();
+      // Focus the SDL window on reconnect as well as first launch. This also
+      // works for an already-running container, without replacing its process.
+      const process = await this.ctx.container!.exec(['python3', '-c', `
+import ctypes, re, subprocess, time
+for _ in range(100):
+    tree = subprocess.check_output(['xwininfo', '-display', ':99', '-root', '-tree'])
+    match = re.search(rb'(0x[0-9a-f]+) "Dwarf Fortress"', tree)
+    if match:
+        x = ctypes.CDLL('libX11.so.6')
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        display = x.XOpenDisplay(b':99')
+        if not display: raise RuntimeError('No display')
+        x.XSetInputFocus(display, int(match[1], 16), 2, 0)
+        x.XCloseDisplay(display)
+        break
+    time.sleep(0.1)
+`]);
+      const result = await process.output();
+      if (result.exitCode !== 0) throw new Error('Unable to focus the DF display');
+    }
+    return super.fetch(request);
+  }
+
+  override async onActivityExpired() {
+    // Probing a stopped container would boot it again, so the container we are
+    // trying to let sleep must never be revived by this check.
+    if (!this.ctx.container?.running) return;
+    const response = await this.containerFetch('http://localhost/api/status');
+    const status = await response.json<{ phase: string; safeToStop: boolean; holdingUnsavedWork: boolean }>();
+    if (status.safeToStop) {
+      await this.ctx.storage.delete('holdRenewals');
+      return this.stop();
+    }
+    // Restoring, saving, backing up or being played: real work is in flight.
+    if (!status.holdingUnsavedWork) return this.renewActivityTimeout();
+    // Disk holds progress R2 lacks and only a person can resolve it. Hold the
+    // container, but bounded: an unbounded hold is an unbounded bill for data
+    // nobody may ever collect. Counted in storage so an eviction cannot silently
+    // restart the window and turn the bound into a permanent hold.
+    const renewals = (await this.ctx.storage.get<number>('holdRenewals') ?? 0) + 1;
+    await this.ctx.storage.put('holdRenewals', renewals);
+    if (renewals < HOLD_LIMIT) return this.renewActivityTimeout();
+    console.error(`Stopping in phase ${status.phase} after ${renewals} idle periods holding unsaved work`);
+    await this.stop();
+  }
+}
+
+// Private virtual host, reachable only by this container through Cloudflare's
+// outbound interception. No R2 credentials or public upload endpoint required.
+Fortress.outboundByHost = {
+  'saves.internal': async (request, env, ctx) => {
+    const path = new URL(request.url).pathname;
+    if (!/^\/(latest\.json|snapshots\/[a-f0-9-]{36}\/(manifest\.json|part-\d{5}))$/.test(path)) {
+      return new Response('Invalid save key', { status: 400 });
+    }
+    const key = `classic-53.16/${ctx.containerId}${path}`;
+    if (request.method === 'GET') {
+      const object = await env.SAVES.get(key);
+      return new Response(object?.body ?? null, { status: object ? 200 : 404 });
+    }
+    if (request.method === 'PUT') {
+      const size = Number(request.headers.get('content-length'));
+      if (!Number.isSafeInteger(size) || size <= 0 || size > 16 * 1024 * 1024) {
+        return new Response('Invalid chunk size', { status: 413 });
+      }
+      await env.SAVES.put(key, request.body, {
+        httpMetadata: { contentType: path.endsWith('.json') ? 'application/json' : 'application/octet-stream' },
+      });
+      return new Response(null, { status: 204 });
+    }
+    return new Response('Method not allowed', { status: 405 });
+  },
+};
+
+const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Cloud Fortress · Sign in</title><style>body{background:#111916;color:#ecdfbb;font:18px system-ui;max-width:420px;margin:15vh auto;padding:24px}input,button{box-sizing:border-box;width:100%;padding:14px;margin-top:16px;font:inherit}button{background:#c5a561;border:0;cursor:pointer}p{color:#a3b0a5}</style><h1>Cloud Fortress</h1><p>Your fortress, anywhere.</p><form method="post" action="/login"><label for="token">Access key</label><input id="token" name="token" type="password" required autocomplete="current-password"><button>Enter fortress</button></form></html>`;
+
+async function digest(value: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+}
+async function equal(a: string, b: string) {
+  return crypto.subtle.timingSafeEqual(await digest(a), await digest(b));
+}
+async function signature(expires: string, secret: string) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const bytes = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(expires));
+  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    const secret = env.ACCESS_TOKEN;
+    if (!secret) return new Response('Access key is not configured.', { status: 503 });
+    const url = new URL(request.url);
+    if (request.method !== 'GET' && request.method !== 'HEAD' || request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+      if (request.headers.get('origin') !== url.origin) return new Response('Invalid origin', { status: 403 });
+    }
+    if (url.pathname === '/login') {
+      if (request.method === 'GET') return new Response(loginPage, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      if (Number(request.headers.get('content-length') || 0) > 4096) return new Response(null, { status: 413 });
+      const form = new URLSearchParams(await request.text());
+      if (!await equal(form.get('token') ?? '', secret)) return new Response('Incorrect access key.', { status: 401 });
+      const expires = String(Date.now() + 7 * 86400_000);
+      return new Response(null, { status: 303, headers: {
+        location: '/', 'cache-control': 'no-store',
+        'set-cookie': `fortress=${expires}.${await signature(expires, secret)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800`,
+      } });
+    }
+    const cookie = request.headers.get('cookie')?.match(/(?:^|;\s*)fortress=(\d+)\.([a-f0-9]{64})(?:;|$)/);
+    if (!cookie || Number(cookie[1]) < Date.now() || !await equal(cookie[2], await signature(cookie[1], secret))) {
+      if (url.pathname.startsWith('/api/') || url.pathname === '/websockify') return new Response('Sign in required', { status: 401 });
+      return Response.redirect(`${url.origin}/login`, 303);
+    }
+    try {
+      return await env.FORTRESS.getByName('private-fortress').fetch(request);
+    } catch (error) {
+      console.error('Container request failed', error);
+      return new Response('Fortress is starting or unavailable. Please retry shortly.', { status: 503 });
+    }
+  },
+} satisfies ExportedHandler<Env>;

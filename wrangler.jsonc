@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloud-fortress",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "containers": [{"class_name": "Fortress", "image": "./Dockerfile", "instance_type": "standard-2", "max_instances": 1}],
+  "durable_objects": {"bindings": [{"name": "FORTRESS", "class_name": "Fortress"}]},
+  "migrations": [{"tag": "v1", "new_sqlite_classes": ["Fortress"]}],
+  "r2_buckets": [{"binding": "SAVES", "bucket_name": "cloud-fortress-saves"}],
+  "observability": {"enabled": true}
+}

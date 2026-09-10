@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cloud Fortress</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='27'%3E%E2%98%BC%3C/text%3E%3C/svg%3E"><link rel="stylesheet" href="/assets/style.css"></head>
+<body>
+<header>
+<span class="mark" aria-hidden="true">☼</span>
+<strong id="phase" role="status">Waking your fortress…</strong>
+<span id="backup"></span>
+<button id="retry" hidden>Retry backup</button>
+<button id="save" disabled title="Save and back up without leaving the game">Save</button>
+<button id="fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+</header>
+<main id="screen" aria-label="Dwarf Fortress remote display">
+<div id="overlay"><span class="spinner" aria-hidden="true">☼</span><p id="overlay-text">Waking your fortress…</p><button id="resume" hidden>Reconnect</button></div>
+<p id="error" role="alert" hidden></p>
+</main>
+<script type="module" src="/assets/app.js"></script>
+</body></html>

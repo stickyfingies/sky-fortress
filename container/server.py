@@ -1,0 +1,294 @@
+import asyncio
+import ctypes
+from contextlib import suppress
+import os
+from pathlib import Path
+import re
+
+from aiohttp import web, WSMsgType
+import dfhack
+import saves
+
+# Nothing on disk that R2 does not already have: stopping loses no progress.
+STOPPABLE = {'ready', 'backed-up', 'parked', 'restore-failed'}
+# Disk holds progress R2 lacks. Stopping loses it, so hold the container up --
+# but the Worker bounds how long, because an unbounded hold is an unbounded bill.
+HOLDING = {'backup-failed', 'crashed'}
+# How long after the last viewer leaves before saving and parking the fortress.
+# A closed tab, a suspended laptop and a dropped connection look identical at
+# the socket, so give a real person time to come back before acting.
+PARK_GRACE = float(os.environ.get('PARK_GRACE', 600))
+
+
+class Game:
+    def __init__(self):
+        self.process = None
+        self.phase = 'restoring'
+        self.last_backup = None
+        self.last_origin = None
+        self.error = None
+        self.lock = asyncio.Lock()
+        self.watcher = None
+        self.viewers = 0
+        self.park_task = None
+        self.parking = False
+
+    def status(self):
+        return {'phase': self.phase, 'lastBackup': self.last_backup,
+                'lastOrigin': self.last_origin, 'error': self.error,
+                'viewers': self.viewers,
+                'safeToStop': self.phase in STOPPABLE,
+                'holdingUnsavedWork': self.phase in HOLDING}
+
+    async def start(self):
+        async with self.lock:
+            if self.phase not in ('ready', 'backed-up', 'parked'):
+                raise web.HTTPConflict(text='Game is running or saves need attention.')
+            self.parking = False
+            self.process = await asyncio.create_subprocess_exec('./dwarfort', cwd=saves.ROOT)
+            self.phase = 'playing'
+            self.error = None
+            self.watcher = asyncio.create_task(self.watch())
+            await focus_game()
+
+    async def watch(self):
+        code = await self.process.wait()
+        if self.parking:
+            return  # park() killed DF on purpose and owns the phase from here
+        async with self.lock:
+            self.cancel_park()
+            if code != 0:
+                self.phase = 'crashed'
+                self.error = (f'DF exited with code {code}. Previous R2 backup is unchanged; '
+                              'you can still back up the save files on disk.')
+                return
+            await self.backup()
+
+    async def backup(self, origin='clean-exit'):
+        self.phase = 'backing-up'
+        try:
+            manifest = await saves.backup(origin)
+            self.last_backup, self.last_origin = manifest['created'], manifest['origin']
+            self.phase = 'backed-up'
+            self.error = None
+        except saves.NoSaveData as error:
+            # Nothing was ever saved, so there is nothing to preserve and no
+            # reason to alarm anyone -- but do not claim a backup happened.
+            self.phase = 'ready'
+            self.error = str(error)
+            print('Nothing to back up:', error, flush=True)
+        except Exception as error:
+            self.phase = 'backup-failed'
+            self.error = str(error)
+            print('Backup failed:', error, flush=True)
+
+    async def save_and_back_up(self):
+        """Ask DF for a real save and upload it. True if the snapshot landed.
+
+        Callers own the phase afterwards: a snapshot does not make a *running*
+        game safe to stop, because progress since the save is not in R2.
+        """
+        await dfhack.save_now()
+        await self.backup(origin='quicksave')
+        return self.phase == 'backed-up'
+
+    # -- viewer tracking -------------------------------------------------
+    # All signed-in tabs share one game, so count sockets rather than tracking
+    # a single "connected" flag: a second tab closing must not park the fort.
+
+    def viewer_joined(self):
+        self.viewers += 1
+        self.cancel_park()
+
+    def viewer_left(self):
+        self.viewers = max(0, self.viewers - 1)
+        if not self.viewers and self.phase == 'playing':
+            self.park_task = asyncio.create_task(self.park())
+
+    def cancel_park(self):
+        if self.park_task:
+            self.park_task.cancel()
+            self.park_task = None
+
+    async def park(self):
+        """Nobody is watching: save the fortress for real, back it up, shut down."""
+        await asyncio.sleep(PARK_GRACE)  # a returning viewer cancels the task here
+        async with self.lock:
+            if self.viewers or self.phase != 'playing':
+                return
+            try:
+                self.phase = 'saving'
+                state = await dfhack.wait_ready()
+                if state['map'] and state['fort']:
+                    if not await self.save_and_back_up():
+                        return  # backup() recorded the failure; leave DF alone
+                else:
+                    # DF is sitting on the title screen with no fortress loaded.
+                    # There is nothing to save and nothing to lose, so park it
+                    # rather than bill for an idle menu until the hold expires.
+                    print('Parking DF at the title screen; no fortress to save.', flush=True)
+            except Exception as error:
+                # Never kill DF over a save we could not confirm. Holding the
+                # container costs money; killing it costs the fortress.
+                self.phase = 'playing'
+                self.error = f'Unattended save failed, game left running: {error}'
+                print('Park save failed:', error, flush=True)
+                return
+            self.parking = True
+            self.process.kill()
+            await self.process.wait()
+            self.phase = 'parked'
+            self.error = None  # a park that succeeded clears an earlier failure
+
+
+game = Game()
+
+
+async def focus_game():
+    # There is no desktop/window manager in this image to grant SDL input focus.
+    # Wait for DF's X window, then explicitly focus it on every launch.
+    for _ in range(100):
+        query = await asyncio.create_subprocess_exec('xwininfo', '-root', '-tree', stdout=asyncio.subprocess.PIPE)
+        output, _ = await query.communicate()
+        match = re.search(rb'(0x[0-9a-f]+) "Dwarf Fortress"', output)
+        if match:
+            xlib = ctypes.CDLL('libX11.so.6')
+            xlib.XOpenDisplay.restype = ctypes.c_void_p
+            xlib.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+            xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            display = xlib.XOpenDisplay(None)
+            if not display:
+                raise RuntimeError('Unable to open game display')
+            xlib.XSetInputFocus(display, int(match[1], 16), 2, 0)
+            xlib.XCloseDisplay(display)
+            return
+        await asyncio.sleep(0.1)
+    raise RuntimeError('DF window did not appear')
+
+
+async def status(request):
+    return web.json_response(game.status(), headers={'Cache-Control': 'no-store'})
+
+
+async def start(request):
+    await game.start()
+    return web.json_response(game.status())
+
+
+async def retry_backup(request):
+    async with game.lock:
+        # A crash leaves save files on disk that R2 does not have. They are just
+        # as uploadable as any other save, so let the player recover them
+        # instead of reserving crash recovery for an operator.
+        if game.phase not in ('backup-failed', 'crashed'):
+            raise web.HTTPConflict(text='No pending backup to retry.')
+        await game.backup(origin='crash-recovery' if game.phase == 'crashed' else 'clean-exit')
+    return web.json_response(game.status())
+
+
+async def save_game(request):
+    """Save and upload without leaving the game -- the payoff of having DFHack."""
+    async with game.lock:
+        if game.phase != 'playing':
+            raise web.HTTPConflict(text='No game is running.')
+        try:
+            game.phase = 'saving'
+            if await game.save_and_back_up():
+                # Still playing: the game is live, so the container must not be
+                # treated as idle-stoppable just because a snapshot exists.
+                game.phase = 'playing'
+        except Exception as error:
+            # Any escape leaves the phase stuck on 'saving', which is neither
+            # stoppable nor holding, so the container would idle on forever.
+            game.phase = 'playing'
+            game.error = str(error)
+            raise web.HTTPConflict(text=str(error))
+    return web.json_response(game.status())
+
+
+async def websocket(request):
+    ws = web.WebSocketResponse(protocols=('binary',), max_msg_size=1024 * 1024, heartbeat=30)
+    # Prepare before dialling x11vnc, so a refused connection cannot leak a socket.
+    await ws.prepare(request)
+    reader, writer = await asyncio.open_connection('127.0.0.1', 5900)
+
+    async def to_browser():
+        try:
+            while data := await reader.read(65536):
+                await ws.send_bytes(data)
+        finally:
+            await ws.close()
+
+    sender = asyncio.create_task(to_browser())
+    game.viewer_joined()
+    try:
+        async for message in ws:
+            if message.type == WSMsgType.BINARY:
+                writer.write(message.data)
+                await writer.drain()
+            elif message.type == WSMsgType.ERROR:
+                break
+    finally:
+        game.viewer_left()
+        sender.cancel()
+        with suppress(asyncio.CancelledError, ConnectionError):
+            await sender
+        writer.close()
+        await writer.wait_closed()
+    return ws
+
+
+async def home(request):
+    return web.FileResponse('/app/index.html', headers={'Cache-Control': 'no-store'})
+
+
+async def launch(app):
+    children = []
+    children.append(await asyncio.create_subprocess_exec('Xvfb', ':99', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'))
+    for _ in range(100):
+        if Path('/tmp/.X11-unix/X99').exists():
+            break
+        await asyncio.sleep(0.1)
+    else:
+        raise RuntimeError('Display failed to start')
+    children.append(await asyncio.create_subprocess_exec(
+        'x11vnc', '-display', ':99', '-localhost', '-rfbport', '5900',
+        '-forever', '-shared', '-nopw', '-xkb', '-noxdamage', '-quiet'))
+    async def restore_game():
+        try:
+            manifest = await saves.restore()
+            if manifest:
+                game.last_backup, game.last_origin = manifest['created'], manifest['origin']
+            game.phase = 'ready'
+        except Exception as error:
+            game.phase = 'restore-failed'
+            game.error = str(error)
+            print('Restore failed; refusing to start DF:', error, flush=True)
+    restore_task = asyncio.create_task(restore_game())
+    yield
+    restore_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await restore_task
+    game.cancel_park()
+    if game.process and game.process.returncode is None:
+        # Shutdown/crash cannot safely manufacture an in-game save.
+        # Never replace a good R2 snapshot with a forced-shutdown snapshot.
+        game.process.kill()
+        await game.process.wait()
+    if game.watcher:
+        with suppress(asyncio.CancelledError):
+            await game.watcher
+    for child in children:
+        if child.returncode is None:
+            child.terminate()
+            await child.wait()
+
+
+app = web.Application(client_max_size=4096)
+app.cleanup_ctx.append(launch)
+app.add_routes([web.get('/', home), web.get('/api/status', status),
+                web.post('/api/start', start), web.post('/api/backup', retry_backup),
+                web.post('/api/save', save_game), web.get('/websockify', websocket)])
+app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
+app.router.add_static('/assets/', '/app/assets', show_index=False)
+web.run_app(app, host='0.0.0.0', port=8080, shutdown_timeout=30)
