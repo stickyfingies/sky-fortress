@@ -22,7 +22,14 @@ fortpath() {  # fortpath <relative path>
     printf '%s/%s\n' "$HARNESS" "$1"
 }
 # DF emits CP437; ASCII passes through unchanged so this is safe on all output.
-strip() { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; }; }
+#
+# The locale line is dfhack-run complaining about LC_ALL=C, which the image sets.
+# It is harmless, it is on every single call, and it arrives as the FIRST line of
+# every verb - so without this the agent reads a warning about C++ locales before
+# it reads the fortress, and any caller that looks at line 1 gets the warning
+# instead of the answer. dfhack.py drops the same line for the same reason.
+strip() { sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//' -e '/_S_create_c_locale/d' \
+        | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; }; }
 
 run_lua() {  # run_lua <script> [args...]
     local out rc

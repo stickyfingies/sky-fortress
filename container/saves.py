@@ -22,7 +22,23 @@ BASE = os.environ.get('SAVE_URL', 'http://saves.internal')
 LAYOUT = 'xdg'
 USER_DATA = Path('userdata/Bay 12 Games/Dwarf Fortress')
 SAVE = USER_DATA / 'save'
-SAVE_DIRS = ('prefs', str(SAVE), str(USER_DATA / 'data/installed_mods'), str(USER_DATA / 'mods'))
+# The harness's own state: the fortress anchor, the delta cursors, the job feed,
+# and the agent's pinned session directory. None of it is DF's, and none of it is
+# reconstructible -- lose the anchor and the fortress forgets where its entrance
+# is, lose the report cursor and every past event is announced again as news.
+# Both failures are quiet, which is the reason this is archived rather than
+# treated as scratch. See EXECUTIVE-CORE.md 2.2 and 8.1.
+HARNESS = 'harness'
+SAVE_DIRS = ('prefs', str(SAVE), str(USER_DATA / 'data/installed_mods'),
+             str(USER_DATA / 'mods'), HARNESS)
+# LAYOUT is deliberately NOT bumped for this. It guards against save locations
+# having MOVED, and nothing moved -- a path was added. Widening SAVE_DIRS keeps
+# older snapshots restorable (they simply carry no harness state, and the anchor
+# is re-established on first use), where a bump would make every existing
+# snapshot read as "predates the fix" and be ignored, which for a deployed
+# fortress means discarding it. The cost is one-directional: a snapshot written
+# by this version, restored by a version that predates it, trips the
+# "unexpected save path" guard. That only matters while a rollout is half-done.
 
 
 class NoSaveData(RuntimeError):

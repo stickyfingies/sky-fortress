@@ -31,7 +31,7 @@ The container accesses its R2 binding through the private `saves.internal` outbo
 
 Manifests carry a `layout` field. A snapshot without it predates this fix, cannot contain a fortress, and is ignored on restore rather than blocking startup.
 
-R2 keys are under `classic-53.16/<container-id>/`. Save archives cover DF's real save directories plus `prefs/`. Each archive is split into 16 MiB objects with SHA-256 checksums. A snapshot manifest is uploaded after all parts, and `latest.json` is updated last. Earlier snapshots remain available. No automatic retention policy deletes backups.
+R2 keys are under `classic-53.16/<container-id>/`. Save archives cover DF's real save directories, `prefs/`, and `harness/` — the fortress anchor and the other state the control surface keeps. That last one is archived because none of it is reconstructible and both ways of losing it are quiet: without the anchor the fortress forgets where its entrance is, and without the report cursor every past event is announced again as news. Each archive is split into 16 MiB objects with SHA-256 checksums. A snapshot manifest is uploaded after all parts, and `latest.json` is updated last. Earlier snapshots remain available. No automatic retention policy deletes backups.
 
 ## Save guarantees and limits
 
@@ -69,11 +69,21 @@ docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 \
   bash -c 'python3 /harness.py & sleep 1; python3 /app/test_integration.py'
 ```
 
-Neither test loads a fortress, so the fortress-mode `quicksave` path is not covered automatically — see below.
+Neither test loads a fortress. A third one does:
+
+```sh
+docker run --rm -e SAVE_URL=http://127.0.0.1:8090 \
+  -v /path/to/fixture.tar.gz:/fixture.tar.gz:ro cloud-fortress:local \
+  python3 /app/test_fortress.py
+```
+
+`test_fortress.py` restores a **fixture save** and drives DFHack's `loadstep` through the title screen to reach a loaded fortress, which is the only way to test anything that needs a map: DF has no headless worldgen or embark, so a fortress has to be restored rather than made. It then checks that the verbs answer from the live fort, that `quicksave` completes **with a fortress loaded**, and that a backup-and-restore round trip brings the fortress anchor back unchanged. It fails loudly without a fixture rather than skipping.
 
 ### Not covered by automated tests
 
-DF has no headless world generation or embark, so no automated test here loads an actual fortress. The `quicksave` request path is therefore verified only up to the point where DF reports no fortress loaded. Before trusting unattended parking with a real fort, play one manually and confirm: **Save now** reports a `quicksave` origin, and closing the tab parks the fortress and produces a snapshot that restores. `dfhack.py` is written to fail closed if this misbehaves — an unconfirmed save leaves DF running rather than shutting it down — but that is a safety net, not a substitute for the play-test.
+DF still has no headless world generation or embark, so no test here *creates* a fortress — `test_fortress.py` restores one instead, which covers everything that needed a loaded map. The `quicksave` path with a fortress loaded is now tested, so the play-test this section used to demand is no longer the only evidence.
+
+What remains untested is the part with a person in it: that closing the last tab parks a **real** fortress and produces a snapshot that restores, end to end through the deployed service. `dfhack.py` fails closed if that misbehaves — an unconfirmed save leaves DF running rather than shutting it down — and the round trip is covered against a fixture, but neither is the same as watching it happen once.
 
 The latest Wrangler local outbound proxy timed out on this machine. The standalone Docker harness in `scripts/local-container.py` was used to test DF separately; the deployed Cloudflare outbound handler was verified through the live service's successful initial R2 lookup.
 

@@ -106,7 +106,7 @@ and the majority of `selftest`'s 28 host-coupled lines.
 
 `fortpath()` still has to exist, but degenerates to a constant.
 
-### 2.2 Fort state must enter the R2 archive — P0-adjacent
+### 2.2 Fort state must enter the R2 archive — **done, 10 Sep 2026**
 
 `saves.backup()` archives DF's save directories plus `prefs/`. The executive
 core's own state is not in there:
@@ -125,9 +125,17 @@ new. Neither fails loudly — they fail *plausibly*, which is the exact class of
 bug the README already caught once when every snapshot was a hollow archive of
 an empty folder.
 
-So: add the state directory to the archived paths, and extend
-`test_integration.py` to assert it against a real running instance rather than
-against our own constant — same reasoning that is already written down there.
+So: add the state directory to the archived paths, and assert it against a real
+running instance rather than against our own constant — same reasoning that is
+already written down there.
+
+**Implemented.** `harness/` is in `saves.SAVE_DIRS`, and `test_fortress.py`
+proves the round trip against a real fortress: load, `dfk where` (anchor
+116,96,141), quicksave, back up, empty both directories, restore, and the anchor
+comes back byte-identical. `LAYOUT` was deliberately *not* bumped — it guards
+against save locations having moved, and nothing moved; bumping it would make
+every existing snapshot read as "predates the fix" and be ignored, which for the
+deployed fortress means discarding it.
 
 One design note: `jobfeed.txt` is append-only and unbounded. On a long fort it
 will dominate the snapshot. Truncating it breaks every consumer that holds a byte
@@ -715,3 +723,22 @@ directory, and there is only one here.
 
 `fortpath` collapsed to a constant on both sides, bash and Lua, and both honour
 `DFK_HARNESS` so a test can point them at a scratch directory together.
+
+### 10.4 Two things the round trip settled for free
+
+**quicksave works with a fortress loaded.** The README listed this as the one
+path no automated test could reach, to be confirmed by playing a fort manually.
+`test_fortress.py` reaches it: `dfhack.save_now()` completed and the resulting
+snapshot restored. Worth noting *why* it works here when `BUILDER.md` records
+`quicksave` as a silent no-op headless — it performs the save inside a
+`gui.Screen`'s `render()`, and this container runs under Xvfb with a real render
+pass rather than `DFHACK_HEADLESS`. The two facts do not conflict; they are
+about two different ways of running DF.
+
+**Every verb was answering with a warning on line 1.** `LC_ALL=C` in the image
+makes `dfhack-run` emit `locale::facet::_S_create_c_locale name not valid` on
+every call, and `dfk`'s output filter did not drop it — so the first line of
+every verb was a C++ locale complaint rather than the answer, and any caller
+reading line 1 got the warning. `dfhack.py` already dropped it; `dfk` does now
+too. Cosmetic, except that the audience for verb output is a model reading it
+literally.
