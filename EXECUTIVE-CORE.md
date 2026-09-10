@@ -1402,8 +1402,11 @@ here. Cloudflare confirmed they were on the current build (the live instance was
 created 21 seconds after the deploy, running application version 12), so it was
 real and invisible from this end.
 
-What settled it was making the page report its own geometry and asking for a
-photograph of it:
+What settled it was making the page report its own geometry -- viewport, visual
+viewport, display-mode, the header's box, what `elementFromPoint` finds over the
+Agent tab, the fullscreen element, the safe-area insets -- in a line along the
+bottom edge, and asking for a photograph of it. The probe shipped, answered the
+question in one screenshot, and was deleted; what it said was:
 
     win 879x360  dm=standalone  vv 879x360@0  body 416  scrollY 32
     hdr 0,-32 879x32   tab 106,-29 58x26 hit=none   cv 132,0 614x384
