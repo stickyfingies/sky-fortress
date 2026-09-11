@@ -36,34 +36,75 @@ try {
     console.log('WARN: page scrolls vertically; chrome is stealing game space');
   }
 
-  // THE TAB SPLIT'S ONE REAL HAZARD.
+  // THE SIDE PANEL, AND THE HAZARD IT INHERITS.
   //
-  // noVNC scales its canvas from the container's size through an observer this
-  // page registers no handler for. A pane hidden with `display:none` has zero
-  // dimensions, so if the observer does not fire on the way back, the game
-  // returns mis-sized -- and nothing else in this repo would notice. The page
-  // hides the pane with `visibility` for exactly that reason; this is the check
-  // that says the reason still holds.
-  const before = await page.locator('#screen canvas').boundingBox();
+  // Wide and with a mouse, the agent is a column BESIDE the game rather than a
+  // tab in front of it, so the invariant this block used to assert -- the
+  // canvas keeps its exact box when the agent shows -- is no longer what should
+  // happen. What has to hold is the thing that invariant was protecting.
+  //
+  // noVNC re-scales its canvas from a ResizeObserver on its own container, and
+  // nothing in this page ever tells it to. So: the panel must make the picture
+  // genuinely narrower (a canvas that ignored it would be drawn underneath it),
+  // the picture must keep DF's 1280x800 shape while it is narrow, and closing
+  // the panel must give it back exactly as it was. `display:none` is still
+  // forbidden -- it would take the container to zero -- but the page now leans
+  // on this observer under a mouse for the first time, so it is measured here
+  // rather than inherited from the key rail's word.
+  //
+  // The panel is open at load in a fresh profile, so this runs open -> closed
+  // -> open.
+  const ratio = box => box.width / box.height;
+  const DF = 1280 / 800;
+  await page.waitForSelector('#agent', {state:'visible'});
+  const panel = await page.locator('#agent').boundingBox();
+  const open = await page.locator('#screen canvas').boundingBox();
+  await page.locator('#tab-fortress').click();
+  await page.waitForSelector('#agent', {state:'hidden'});
+  await page.waitForTimeout(1200);
+  const closed = await page.locator('#screen canvas').boundingBox();
   await page.locator('#tab-agent').click();
   await page.waitForSelector('#agent', {state:'visible'});
-  const hidden = await page.locator('#screen canvas').boundingBox();
-  await page.waitForTimeout(700);
-  await page.locator('#tab-fortress').click();
   await page.waitForTimeout(1200);
-  const after = await page.locator('#screen canvas').boundingBox();
+  const reopened = await page.locator('#screen canvas').boundingBox();
   const same = (a, b) => Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2;
-  console.log(`Canvas ${Math.round(before.width)}x${Math.round(before.height)}`
-    + ` -> agent tab ${Math.round(hidden.width)}x${Math.round(hidden.height)}`
-    + ` -> back ${Math.round(after.width)}x${Math.round(after.height)}`);
-  if (!same(before, hidden)) bad('the screen lost its box on the agent tab');
-  if (!same(before, after)) bad('the screen did not come back the same size');
+  const size = box => `${Math.round(box.width)}x${Math.round(box.height)}`;
+  console.log(`Panel ${Math.round(panel.width)}px; canvas beside it ${size(open)}`
+    + ` -> panel closed ${size(closed)} -> open again ${size(reopened)}`);
+  if (panel.width < 300) bad('the agent did not take a column beside the game');
+  if (closed.width - open.width < panel.width / 2) {
+    bad('the game did not re-scale when the panel opened, so it is drawn under it');
+  }
+  for (const [when, seen] of [['open', open], ['closed', closed]]) {
+    if (Math.abs(ratio(seen) - DF) > 0.02) {
+      bad(`the game lost DF's shape with the panel ${when}: ${ratio(seen).toFixed(3)} not ${DF}`);
+    }
+  }
+  if (!same(open, reopened)) bad('the game did not come back the same size when the panel reopened');
+  // Geometry alone cannot see this one: a `visibility:hidden` element still has
+  // a box, so the whole measurement above would pass on a page that had left
+  // the tab rule in place and simply stopped drawing the game.
+  if (!await page.locator('#screen canvas').isVisible()) bad('the game is not being drawn beside the panel');
 
-  // The socket must survive a tab switch: viewers dropping to zero starts the
+  // THE PANEL'S OWN HAZARD IS THE KEYBOARD. With one pane at a time, opening
+  // the agent was the whole answer. Side by side, the player moves between them
+  // by clicking, nothing but DOM focus arbitrates who gets the keystroke, and a
+  // stray keystroke in DF is a real command -- typing an order into the game
+  // would play it.
+  await page.locator('#instruction').click();
+  let focused = await page.evaluate(() => document.activeElement?.tagName.toLowerCase());
+  console.log('Focus after clicking the instruction box:', focused);
+  if (focused !== 'textarea') bad('an order typed into the panel would have gone to the game');
+  await page.locator('#screen canvas').click({position:{x:20, y:20}});
+  focused = await page.evaluate(() => document.activeElement?.tagName.toLowerCase());
+  console.log('Focus after clicking the game:', focused);
+  if (focused !== 'canvas') bad('clicking the game did not give it the keyboard back');
+
+  // The socket must survive all of that: viewers dropping to zero starts the
   // park countdown under a player who is still sitting there.
   const viewers = (await page.evaluate(async () => (await fetch('/api/status')).json())).viewers;
-  console.log('Viewers after switching tabs and back:', viewers);
-  if (viewers < 1) bad('the tab switch dropped the screen connection');
+  console.log('Viewers after opening and closing the panel:', viewers);
+  if (viewers < 1) bad('opening the panel dropped the screen connection');
 
   // And the pane itself does something.
   await page.locator('#tab-agent').click();

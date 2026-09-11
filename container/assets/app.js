@@ -333,26 +333,74 @@ async function tick() {
   timer = setTimeout(tick, state && state.turns ? 1000 : 15000);
 }
 
-// -- tabs -------------------------------------------------------------------
+// -- tabs, and the side panel -----------------------------------------------
 //
 // A tab switch is a CSS class and nothing else. It does not disconnect the
 // screen (viewer_joined/left counts sockets, and dropping to zero starts the
-// park countdown under a player who is still there) and it does not resize the
-// screen's box, so noVNC's scaling never has to survive a hidden pane.
-function show(tab) {
-  document.body.className = `tab-${tab}`;
+// park countdown under a player who is still there).
+//
+// On a wide screen with a mouse the same class means something slightly
+// different: both panes are on show and `tab-agent` is the panel BESIDE the
+// game rather than in front of it (style.css, THE SIDE PANEL). Only two things
+// follow from that here -- the buttons stop being tabs, because a tablist
+// promises that exactly one panel is showing, and the choice is remembered,
+// because the panel costs the game a quarter of its width and nobody should
+// have to close it again on every visit.
+//
+// What does NOT change is how the screen is put away. It changes WIDTH now,
+// which is the key rail's move and is safe -- noVNC re-scales from the
+// ResizeObserver on its own container -- but it is still never hidden with
+// `display:none`, which would take it to zero and leave the observer's
+// behaviour on the way back an open question. That rule is untouched.
+const split = matchMedia('(min-width:900px) and (pointer:fine)');
+const PANEL_KEY = 'fortress.panel';
+// Storage is a convenience and a convenience must not be able to break the
+// page: a browser set to refuse site data throws on the property itself.
+function remember(open) {
+  try { localStorage.setItem(PANEL_KEY, open ? 'open' : 'closed'); } catch { /* no memory, no harm */ }
+}
+function remembered() {
+  try { return localStorage.getItem(PANEL_KEY); } catch { return null; }
+}
+
+// Side by side, these are not tabs. Re-run on every switch and whenever the
+// query flips, because a window dragged across 900px changes the answer.
+function syncTabRoles() {
+  const panel = split.matches;
+  $('tabs').setAttribute('role', panel ? 'group' : 'tablist');
   for (const name of ['fortress', 'agent']) {
-    $(`tab-${name}`).setAttribute('aria-selected', String(name === tab));
+    const button = $(`tab-${name}`);
+    const chosen = document.body.classList.contains(`tab-${name}`);
+    if (panel) {
+      button.removeAttribute('role');
+      button.removeAttribute('aria-selected');
+      button.setAttribute('aria-pressed', String(chosen));
+    } else {
+      button.setAttribute('role', 'tab');
+      button.removeAttribute('aria-pressed');
+      button.setAttribute('aria-selected', String(chosen));
+    }
   }
+}
+split.addEventListener('change', syncTabRoles);
+
+// `focusPane` is false only on the restore path at load. The game is still
+// connecting there and noVNC focuses the canvas the moment it arrives, so
+// taking the keyboard first would put the player's next keystroke into a
+// textarea they never clicked -- and in DF a stray keystroke is a real command.
+function show(tab, focusPane = true) {
+  document.body.className = `tab-${tab}`;
+  syncTabRoles();
   $('agent').hidden = tab !== 'agent';
+  if (split.matches) remember(tab === 'agent');
   if (tab === 'agent') {
     // Keystrokes belong to the instruction box now. Without this noVNC keeps
     // the keyboard and typing an order plays it into the game instead.
     if (rfb) rfb.blur();
-    $('instruction').focus();
+    if (focusPane) $('instruction').focus();
     refreshTurns();
   } else {
-    clearTimeout(turnsTimer);       // nothing on this tab is watching them
+    clearTimeout(turnsTimer);       // nothing is watching them now
     if (rfb) rfb.focus();
   }
 }
@@ -546,6 +594,12 @@ $('instruction').onkeydown = event => {
 };
 $('tab-fortress').onclick = () => show('fortress');
 $('tab-agent').onclick = () => show('agent');
+// THE PANEL STARTS OPEN on a desktop. Asking for it every visit is the tab
+// switch again with an extra step, and the point of the panel is that the
+// player never has to choose between watching the fortress and watching the
+// agent. `false` keeps the keyboard on the game: see show().
+if (split.matches && remembered() !== 'closed') show('agent', false);
+else syncTabRoles();
 
 $('save').onclick = async () => { $('save').disabled = true; await action('/api/save'); };
 $('retry').onclick = () => action('/api/backup');

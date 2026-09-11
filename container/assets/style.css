@@ -141,3 +141,37 @@ body.tab-agent #screen{visibility:hidden}
   .pad-move button{padding:0;font-size:13px}
   #pad button:active{background:#c9a869;border-color:#c9a869;color:#172016}
 }
+
+/* THE SIDE PANEL.
+   On a wide screen with a mouse the agent stops being a tab and becomes a
+   column beside the game, because switching away to read what the agent is
+   doing and switching back to watch it happen is the whole friction this
+   removes.
+   It is the key rail's trick on the other edge: #screen is narrowed and noVNC
+   re-scales from the ResizeObserver on its own container, which is why nothing
+   has to be told the picture got smaller. The rail proved that -- but only
+   under a finger, since it is a coarse-pointer rule, so this is the first time
+   it happens under a mouse and the tier-3 check measures it rather than
+   trusting the precedent.
+   IT IS NOT A SECOND LAYOUT. The body class still says which pane is chosen,
+   so `tab-agent` reads as "the panel is open" here and "the agent pane is
+   showing" on a phone, and every other rule in this file keeps its meaning.
+   THE PANEL COSTS THE GAME WIDTH. At 1440 the picture goes from 1440x900 to
+   about 1060x662, because DF is 1.6:1 and the window is wider than that, so
+   every pixel the panel takes comes straight off the game. That is why the
+   Fortress button still closes it and why the choice is remembered.
+   pointer:fine and not width alone: a tablet in landscape is wide enough and
+   would lose a quarter of the game to a panel nobody could have asked for. */
+@media (min-width:900px) and (pointer:fine){
+  main{--panel:clamp(320px,26vw,460px)}
+  body.tab-agent #screen{visibility:visible;right:var(--panel)}
+  body.tab-agent #agent{left:auto;width:var(--panel);border-left:1px solid #2c3930;padding:14px}
+  /* Side by side these stop being tabs -- a tablist promises that exactly one
+     panel is showing -- so app.js relabels them and this keeps the chosen one
+     looking chosen. */
+  #tabs button[aria-pressed=true]{background:#253227;border-color:#465243;color:#e7e5d6}
+  /* The panes are half as wide as they were, and a turn's steps are the reason
+     the panel is open at all: give them the room the log used to share. */
+  .turn-steps{max-height:min(52vh,560px)}
+  .turn-log{max-height:min(32vh,340px)}
+}

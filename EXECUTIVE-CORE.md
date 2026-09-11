@@ -2440,3 +2440,111 @@ container has no fortress in it, so `/api/turns` is empty there and no row can
 open — and giving it a restored fixture is a change to what tier 3 costs, which
 is a decision and not a fix. The endpoint and the parser are proved against real
 session files; the rendering is not.
+
+## 13. The agent beside the game, not behind it
+
+The two panes took turns. On a phone that is the only thing they can do — 360
+points of height and DF wanting all of them — but on a desktop it meant
+watching a turn and watching the fortress were different screens, and the player spent
+the turn switching between them. The turn is now legible (12), which made the
+switching the thing in the way.
+
+### 13.1 The panel is the key rail on the other edge
+
+At 900px and wider, with a fine pointer, `tab-agent` stops meaning "the agent
+pane is in front of the game" and starts meaning "the agent has a column beside
+it": `#agent` gets `left:auto;width:var(--panel)` and `#screen` gets
+`right:var(--panel)`. Below that width, or under a finger, not one rule changes.
+
+Narrowing `#screen` is safe and was already proved safe here: noVNC re-scales
+its canvas from a `ResizeObserver` on the element handed to `new RFB` — 
+`rfb.js:495`, `this._resizeObserver.observe(this._screen)` — which is why the
+mobile key rail can take a strip off the left edge and nothing has to be told.
+But that rail is a `pointer:coarse` rule, so it has only ever run under a thumb.
+This is the first time the page leans on that observer under a mouse, so the
+tier-3 check measures it rather than inheriting the rail's word for it.
+
+**The rule that did not bend.** `#screen` is still never hidden with
+`display:none`. That was the original reason the panes were stacked rather than
+swapped: a `display:none` container has zero dimensions and whether the observer
+fires correctly on the way back was never established. Changing the screen's
+WIDTH while it is on show is a different operation from taking it to zero, and
+only the second one is forbidden.
+
+**The panel costs the game width, and the memo should say how much rather than
+call it negligible.** At a 1440-wide window the panel is
+`clamp(320px,26vw,460px)` = 374px, and the picture goes from 1440x900 to
+1066x666 — it loses exactly the panel's width, because DF is 1280x800 and any
+window wider than 1.6:1 is width-bound. That is the whole cost and it is why
+**Fortress** still closes the column and why `localStorage` remembers the
+choice.
+
+### 13.2 The new hazard is the keyboard
+
+With one pane at a time, `show()` blurring the RFB on the way in and focusing it
+on the way out was the entire answer. Side by side, the player moves between the
+panes by clicking, and nothing arbitrates who receives a keystroke except DOM
+focus. In DF a stray keystroke is not a typo, it is a command: an order typed
+into a game that still holds focus gets played.
+
+Two halves, and only one of them is this page's code. Clicking the instruction
+box moves focus by the browser's own rules. Clicking back into the game is
+noVNC's `focusOnClick`, which defaults true and focuses the canvas on mousedown
+(`_focusCanvas`). Neither is obvious from reading this page's source, so both
+directions are asserted.
+
+`show()` grew a `focusPane` argument, false on exactly one path: the restore at
+load. The game is still connecting there and noVNC focuses the canvas the moment
+it arrives, so taking the keyboard first would leave the player's next keystroke
+in a textarea they never clicked.
+
+### 13.3 The buttons stop being tabs
+
+A tablist promises that exactly one panel is showing, and with the column open
+two are. In the split, `#tabs` becomes a `group`, the buttons lose `role=tab`
+and `aria-selected` and carry `aria-pressed` instead; below it they go back.
+Re-synced on the media query's own `change` event, because a window dragged
+across 900px changes the answer while the page is open.
+
+### 13.4 The old check was retired deliberately, and replaced with more
+
+The tier-3 block asserted that the canvas kept its exact box when the agent
+appeared. That is now the wrong thing to want, and a suite that quietly drops an
+assertion because the code changed under it is the way a suite starts lying. So
+it is stated here: the invariant was retired, and what replaced it is strictly
+larger. The panel must take a real column (>=300px); the picture must genuinely
+re-scale when it opens (a canvas that ignored the column would be drawn beneath
+it); it must keep DF's 1.6 ratio at both widths; it must come back the same size
+when the column closes, within the check's 2px; it must be VISIBLE beside the
+panel; a click must move the keyboard each way; and the viewer count must
+survive all of it.
+
+Three negative controls, each run in a container with the variant asset mounted
+over the image's own copy and the md5 of the mounted file printed from inside
+that container, because an arm that silently runs the unmodified code will
+confirm whatever you already believe (11.9):
+
+* the panel overlaying instead of narrowing — `right:var(--panel)` dropped —
+  `the game did not re-scale when the panel opened, so it is drawn under it`,
+  with the canvas reported as `1440x900 -> 1440x900 -> 1440x900`;
+* the tab rule left in place — `visibility:visible` dropped —
+  `the game is not being drawn beside the panel`. Every geometry line in that
+  arm is identical to the healthy run (`1066x666 -> 1440x900 -> 1066x666`),
+  which is the entire reason that assertion exists: a `visibility:hidden`
+  element still has a box, so measurement alone cannot see a page that stopped
+  drawing the game;
+* `focusOnClick = false` — `clicking the game did not give it the keyboard
+  back`, while the other direction still passed, which is what makes the arm
+  legible.
+
+### 13.5 What this change is verified by, and what it is not
+
+This is a change **tiers 0, 1 and 2 cannot see a line of**. It is layout and
+focus; there is no endpoint, no struct and no verb to test. The
+browser is not a supplement to the verification here, it is the whole of it, so
+the tier-3 desktop block ran before the change (green, canvas 1440x900) and
+after (green, the numbers above), and the phone blocks ran unchanged in both.
+
+`SMOKE_TURN=1` remains known-red for the reason in 12: the UI container has no
+fortress, so no turn row can open. That block is where a browser would finally
+render the steps pane, and it is still where it does not.
