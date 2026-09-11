@@ -3,7 +3,6 @@
 # Every verb prints plain text and exits non-zero on failure.
 set -uo pipefail
 DF=${DF_ROOT:-/opt/df}
-BP=${DF_BLUEPRINTS:-$DF/dfhack-config/blueprints}
 DFKIT=${DFKIT_ROOT:-/app/dfkit}
 
 # Where the fortress keeps its own harness data.
@@ -835,12 +834,11 @@ cmd_build() {
         echo "Placing the $what at $pos."
     fi
 
-    if ! printf '#build label(%s) %s\n%s\n' "$what" "$what" "$sym" > "$BP/dfkit_build_$what.csv" 2>/dev/null; then
-        echo "ERROR: cannot write $BP/dfkit_build_$what.csv" >&2
-        echo "  Refusing to continue: a stale blueprint would be applied instead," >&2
-        echo "  which looks like success and builds the wrong thing." >&2
-        return 1
-    fi
+    # One shipped blueprint per thing (container/dfhack/blueprints), whose symbol
+    # is `sym` above -- test_agent_verbs.py holds the two to agreeing. It is not
+    # written here: this used to regenerate it on every call, into a directory
+    # the game owns and the agent cannot write, so every build in every turn
+    # refused.
     run_lua quickfort run "dfkit_build_$what.csv" -c "$pos" | explain_build
 
     # buildings need materials; a missing one shows up as a silent suspended job
@@ -883,35 +881,24 @@ cmd_dig() {
         # A down stair carved from the surface floor, then a hall on the soil
         # layer beneath it. Surface tiles are FLOOR and cannot be mined; only a
         # stair gets you underground. Everything dug must connect to this.
-        if ! : > "$BP/dfkit_home.csv" 2>/dev/null; then
-            echo "ERROR: cannot write $BP/dfkit_home.csv - refusing to apply a stale blueprint" >&2
-            return 1
-        fi
-        cat > "$BP/dfkit_home.csv" <<'CSV'
-#dig label(home) starter fortress: stairway down and a hall
-j
-#>
-i,d,d,d,d,d,d
-d,d,d,d,d,d,d
-d,d,d,d,d,d,d
-d,d,d,d,d,d,d
-CSV
+        #
+        # The blueprint ships in the image (container/dfhack/blueprints) and is
+        # never written here. It used to be rewritten on every call, into a
+        # directory the game owns -- and the agent, the one principal that
+        # actually calls this, cannot write there. So every `dig home` in every
+        # turn refused, while every test ran as the game and passed.
         echo "Carving a stairway down at $ax,$ay,$az and a hall beneath it."
         run_lua quickfort run dfkit_home.csv -c "$ax,$ay,$az" | explain_dig
         ;;
       deeper)
         local n="${1:-3}"
         case "$n" in ''|*[!0-9]*) echo "usage: dfk dig deeper <levels>" >&2; return 2;; esac
-        if ! : > "$BP/dfkit_deeper.csv" 2>/dev/null; then
-            echo "ERROR: cannot write $BP/dfkit_deeper.csv - refusing to apply a stale blueprint" >&2
-            return 1
-        fi
-        { echo "#dig label(deeper) extend the stairway"
-          echo "i"
-          for _ in $(seq 2 "$n"); do echo "#>"; echo "i"; done
-        } > "$BP/dfkit_deeper.csv"
+        [ "$n" -ge 1 ] || { echo "usage: dfk dig deeper <levels>  (at least 1)" >&2; return 2; }
         echo "Extending the stairway $n level(s) below $az."
-        run_lua quickfort run dfkit_deeper.csv -c "$ax,$ay,$((az-1))" | explain_dig
+        # One flight, repeated: `--repeat down,N` runs the blueprint N times and
+        # steps a level down after each, so the depth is an argument rather than
+        # a file generated to order -- which is what could not be written.
+        run_lua quickfort run dfkit_deeper.csv -c "$ax,$ay,$((az-1))" -r "down,$n" | explain_dig
         ;;
       *) echo "usage: dfk dig home | dfk dig deeper <levels>" >&2; return 2 ;;
     esac

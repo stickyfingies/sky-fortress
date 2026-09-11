@@ -130,6 +130,12 @@ sys.exit(0 if socket.socket().connect_ex((\"127.0.0.1\",8090))==0 else 1)" && br
     fi
     step "the verbs, the clock and the round trip against a loaded fortress" \
         docker exec "$box" python3 /app/test_fortress.py
+    # As `agent`, because that is who calls them. The check above runs as the
+    # game, and `dig` and `build` refused in every turn with it green: they wrote
+    # into a directory the game owns and the agent cannot write. umask as `play`
+    # sets it, so what the agent leaves in harness/ is what a turn would leave.
+    step "the verbs that change the fortress work for the agent that calls them" \
+        docker exec --user agent "$box" sh -c 'umask 002; exec python3 /app/test_agent_verbs.py'
     # Its own container: it leaves the fortress, which is the one thing the
     # fixture container above must still have when doctor looks at it.
     local switch=sf-check-switch
