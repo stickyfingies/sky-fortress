@@ -119,9 +119,10 @@ body.tab-agent #screen{visibility:hidden}
    crash, so this says who has it and that the freeze is deliberate. It sits
    over the game rather than in the header because that is where the player is
    looking when their clicks stop landing. */
-#held{position:absolute;z-index:3;left:0;right:0;top:0;margin:0;padding:7px 12px;
+#held,#time-request{position:absolute;z-index:3;left:0;right:0;top:0;margin:0;padding:7px 12px;
   background:#3a2f12;color:#e8d9a8;border-bottom:1px solid #6b5620;
   font-size:13px;text-align:center}
+#time-request{background:#18354a;color:#d5ecfa;border-bottom-color:#315f7a}
 
 /* THE KEY RAIL.
    DF is 1280x800 and a phone held sideways is far wider than 1.6:1, so the

@@ -48,6 +48,7 @@ async function update() {
     latest = state;
     $('busy').hidden = !state.turns;
     showLock(state.screen);
+    showTimeRequest(state.timeRequest, state.screen);
     syncAsk();
     return state;
   } catch(error) { fail(error.message); return null; }
@@ -94,6 +95,21 @@ function showLock(lock) {
     $('held').textContent = `The agent has the screen — ${lock.reason}. `
       + 'The game is paused and your input is off until it is done.';
   }
+}
+
+function showTimeRequest(request, lock) {
+  const el = $('time-request');
+  // A screen lock is the more immediate explanation when both briefly overlap.
+  // A normally running clock needs no interruption; the command simply waits.
+  el.hidden = !request || request.state === 'running' || !!(lock && lock.holder);
+  if (el.hidden) return;
+  const elapsed = Math.max(0, request.currentTick - request.startTick) / 1200;
+  const progress = `${Math.min(elapsed, request.days).toFixed(1)} of ${request.days}`;
+  const stopped = request.state === 'paused'
+    ? ' Time is paused—unpause when you’re ready.'
+    : request.state === 'stalled'
+      ? ' Time is not advancing; a menu may be stopping it.' : '';
+  el.textContent = `The agent wants ${request.days} game day(s) to pass. ${progress} elapsed.${stopped}`;
 }
 
 async function action(path) {
@@ -331,7 +347,7 @@ async function tick() {
   // for a banner explaining why the screen has stopped responding. While a turn
   // is running -- the only time the lock can be taken -- ask every second. The
   // go-quiet rule still holds: nothing is running, nothing is polled.
-  timer = setTimeout(tick, state && state.turns ? 1000 : 15000);
+  timer = setTimeout(tick, state && (state.turns || state.timeRequest) ? 1000 : 15000);
 }
 
 // -- tabs, and the side panel -----------------------------------------------

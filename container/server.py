@@ -356,6 +356,31 @@ class Screen:
             return True
 
 
+class TimeRequest:
+    """A live `dfk run` request, shown to the player but never acted on here."""
+
+    def __init__(self):
+        self.current = None
+
+    def status(self):
+        return self.current
+
+    def put(self, request_id, days, start, now, state):
+        if self.current and self.current['id'] != request_id:
+            raise web.HTTPConflict(text='Another request is already waiting for time.')
+        if not self.current:
+            self.current = {'id': request_id, 'days': days, 'startTick': start,
+                            'since': datetime.now(timezone.utc).isoformat()}
+        self.current.update({'currentTick': now, 'state': state})
+        return self.current
+
+    def drop(self, request_id=None):
+        if self.current and (request_id is None or self.current['id'] == request_id):
+            self.current = None
+            return True
+        return False
+
+
 class Game:
     def __init__(self):
         self.process = None
@@ -564,6 +589,9 @@ class Game:
         with suppress(Exception):
             if await screen.drop():
                 print('screen: released a lock the turn left behind', flush=True)
+        # Normally `dfk run` removes its own notice. This is the backstop for a
+        # killed shell or container-side failure that prevented its EXIT trap.
+        time_request.drop()
         async with self.lock:
             self.turns = max(0, self.turns - 1)
             # Under the lock, so the pin's lifetime on disk is exactly the
@@ -900,7 +928,8 @@ async def focus_game():
 
 async def status(request):
     await game.identify()
-    return web.json_response({**game.status(), 'screen': screen.status()},
+    return web.json_response({**game.status(), 'screen': screen.status(),
+                              'timeRequest': time_request.status()},
                              headers={'Cache-Control': 'no-store'})
 
 
@@ -928,6 +957,29 @@ async def drop_screen(request):
     from_inside(request)
     held = await screen.drop()
     return web.json_response({'released': held, **screen.status()})
+
+
+async def put_time_request(request):
+    from_inside(request)
+    body = await request.json()
+    try:
+        request_id = str(body['id'])[:100]
+        days = int(body['days'])
+        start = int(body['startTick'])
+        now = int(body['currentTick'])
+    except (KeyError, TypeError, ValueError):
+        raise web.HTTPBadRequest(text='Invalid time request.')
+    state = str(body.get('state', 'waiting'))
+    if (not request_id or days < 0 or start < 0 or now < 0
+            or state not in ('running', 'paused', 'stalled', 'waiting')):
+        raise web.HTTPBadRequest(text='Invalid time request.')
+    return web.json_response(time_request.put(request_id, days, start, now, state))
+
+
+async def drop_time_request(request):
+    from_inside(request)
+    body = await request.json() if request.can_read_body else {}
+    return web.json_response({'released': time_request.drop(str(body.get('id', '')))})
 
 
 async def start(request):
@@ -1353,6 +1405,8 @@ def make_app(startup=True):
                     web.get('/api/turns', list_turns),
                     web.post('/api/screen/take', take_screen),
                     web.post('/api/screen/drop', drop_screen),
+                    web.post('/api/time/request', put_time_request),
+                    web.post('/api/time/drop', drop_time_request),
                     web.post('/api/turns/{session}/stop', stop_turn),
                     web.get('/api/turns/{session}/log', turn_log),
                     web.get('/api/turns/{session}/transcript', turn_transcript),
@@ -1362,6 +1416,8 @@ def make_app(startup=True):
     app.middlewares.append(revalidate_assets)
     return app
 
+
+time_request = TimeRequest()
 
 # Guarded so the module can be imported by a test. Everything above is
 # declarative; nothing starts until this runs.

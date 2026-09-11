@@ -72,7 +72,7 @@ def clock_owner_stub(owner):
     back to "nobody is watching", and three checks written to catch the co-play
     regime quietly exercised the solo one instead.
     """
-    state = {'timeOwner': owner}
+    state = {'timeOwner': owner, 'timeRequest': None}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -82,6 +82,26 @@ def clock_owner_stub(owner):
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self):
+            size = int(self.headers.get('Content-Length', '0'))
+            body = json.loads(self.rfile.read(size) or b'{}')
+            if self.path == '/api/time/request':
+                state['timeRequest'] = body
+                answer = body
+            elif self.path == '/api/time/drop':
+                if state['timeRequest'] and state['timeRequest'].get('id') == body.get('id'):
+                    state['timeRequest'] = None
+                answer = {'released': state['timeRequest'] is None}
+            else:
+                self.send_error(404)
+                return
+            encoded = json.dumps(answer).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
 
         def log_message(self, *args):
             pass
@@ -350,25 +370,36 @@ async def main():
         # (a) The player has paused to think. The agent must not start their
         #     fortress again -- and must not pretend that it did.
         dfk('raw', 'dfkit/pause')
-        code, text = dfk_full('run', '1', server=STUB, timeout=180)
+        process = subprocess.Popen([DFK, 'run', '1'], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True,
+                                   env={**os.environ, 'DFK_SERVER': STUB})
+        for _ in range(100):
+            if state['timeRequest']:
+                break
+            await asyncio.sleep(.05)
         check('with a player watching, a paused game is left paused',
-              await paused() is True, f'rc={code}')
-        check('and the verb says plainly that nothing happened',
-              code == 4 and 'NO TIME PASSED' in text, f'rc={code}: {text.strip()[:150]}')
-        check('and it says whose call that was', 'the clock is theirs' in text,
-              [l for l in text.splitlines() if 'clock' in l][:1])
-        # It read the pause flag rather than assuming it. The same silence with
-        # the flag false means a menu, and the message must not say "paused"
-        # about a game that isn't.
-        check('and it names the reason it actually read',
-              'the game is paused' in text,
-              [l for l in text.splitlines() if 'clock' in l][:1])
+              await paused() is True, 'the waiting command changed pause_state')
+        check('and the player receives a time request',
+              bool(state['timeRequest']) and state['timeRequest']['days'] == 1
+              and state['timeRequest']['state'] == 'paused', state['timeRequest'])
+        check('and the agent remains blocked while it is paused',
+              process.poll() is None, f'rc={process.poll()}')
+        # A disconnect hands the clock back; the same invocation must finish,
+        # rather than leaving a stranded request behind.
+        state['timeOwner'] = 'agent'
+        stdout, stderr = process.communicate(timeout=300)
+        code, text = process.returncode, stdout + stderr
+        check('and it finishes after the clock becomes available',
+              code == 0 and 'Advanced' in text, f'rc={code}: {text.strip()[:150]}')
+        check('and its notification is cleared', state['timeRequest'] is None,
+              state['timeRequest'])
 
         # (b) The player is playing. Time passes on its own, the agent watches
         #     it pass -- and the fortress is still RUNNING when the verb
         #     returns. The old code paused at the end of every run, which is
         #     the version of this that a player would have met first: the game
         #     stops dead each time the agent takes a turn.
+        state['timeOwner'] = 'player'
         dfk('raw', 'dfkit/unpause')
         speed = await fps()
         code, text = dfk_full('run', '1', server=STUB, timeout=300)

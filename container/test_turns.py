@@ -853,6 +853,25 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
             await server.turn_log(request)
 
 
+class TimeRequests(unittest.TestCase):
+    def test_progress_updates_and_matching_cleanup(self):
+        requests = server.TimeRequest()
+        first = requests.put('run-1', 3, 100, 700, 'paused')
+        self.assertEqual(first['currentTick'], 700)
+        self.assertEqual(requests.status()['state'], 'paused')
+        requests.put('run-1', 3, 100, 1300, 'running')
+        self.assertFalse(requests.drop('an-older-command'))
+        self.assertEqual(requests.status()['currentTick'], 1300)
+        self.assertTrue(requests.drop('run-1'))
+        self.assertIsNone(requests.status())
+
+    def test_a_second_request_cannot_replace_the_first(self):
+        requests = server.TimeRequest()
+        requests.put('run-1', 1, 0, 0, 'waiting')
+        with self.assertRaises(server.web.HTTPConflict):
+            requests.put('run-2', 1, 0, 0, 'waiting')
+
+
 class WhichFortress(unittest.IsolatedAsyncioTestCase):
     """`identify()` is what lets the UI name the fortress and, from step 5, what
     the turn pins itself to. Every one of these is a way for it to lie."""

@@ -153,6 +153,33 @@ except Exception as error:
     return 0
 }
 
+time_request_post() { # time_request_post <id> <days> <start> <now> <state>
+    python3 -c '
+import json, sys, urllib.request
+body = json.dumps({"id": sys.argv[2], "days": int(sys.argv[3]),
+                   "startTick": int(sys.argv[4]), "currentTick": int(sys.argv[5]),
+                   "state": sys.argv[6]}).encode()
+request = urllib.request.Request(sys.argv[1].rstrip("/") + "/api/time/request",
+    data=body, headers={"Content-Type": "application/json"}, method="POST")
+try:
+    urllib.request.urlopen(request, timeout=5).read()
+except Exception as error:
+    print(getattr(error, "read", lambda: b"")().decode().strip() or error, file=sys.stderr)
+    sys.exit(1)
+' "$SERVER" "$1" "$2" "$3" "$4" "$5"
+}
+
+time_request_drop() { # time_request_drop <id>
+    python3 -c '
+import json, sys, urllib.request
+request = urllib.request.Request(sys.argv[1].rstrip("/") + "/api/time/drop",
+    data=json.dumps({"id": sys.argv[2]}).encode(),
+    headers={"Content-Type": "application/json"}, method="POST")
+try: urllib.request.urlopen(request, timeout=5).read()
+except Exception: pass
+' "$SERVER" "$1"
+}
+
 # The two halves of driving time, so that every place that starts or stops
 # doing it is the same code. Both write `driving`, which is cmd_run's local:
 # bash scopes dynamically, and one flag read in four places beats four copies
@@ -190,7 +217,7 @@ cmd_run() {   # advance N game days
     case "$days" in ''|*[!0-9]*) echo "usage: dfk run <days>" >&2; return 2;; esac
     # Redundant since the dispatcher gate, and kept for depth.
     require_site || return 1
-    local start target now waited prev owner driving stalled
+    local start target now waited prev owner driving stalled request_id request_live pause
     start=$(run_lua dfkit/tick) || return 1
     [ "$start" = "-1" ] && { echo "ERROR: no fortress loaded" >&2; return 1; }
     target=$(( start + days * TICKS_PER_DAY ))
@@ -206,7 +233,11 @@ cmd_run() {   # advance N game days
     # This is D2 -- real time or paused, no in-between -- with the ownership
     # that falls out of it: while a browser is connected the player owns
     # pause_state. See EXECUTIVE-CORE.md 1 and 10.9.
-    owner=$(time_owner); driving=0
+    owner=$(time_owner); driving=0; request_live=0
+    request_id="run-$$-${RANDOM:-0}"
+    # EXIT also covers the turn being stopped. The id prevents this cleanup
+    # from erasing a newer request which happened to replace this process.
+    trap 'time_request_drop "$request_id" >/dev/null 2>&1' EXIT
     if [ "$owner" = agent ]; then
         back_to_the_map
     fi
@@ -217,9 +248,17 @@ cmd_run() {   # advance N game days
     chmod 666 "$feed" 2>/dev/null || true
     feed_start=$(wc -l < "$feed" 2>/dev/null || echo 0)
     run_lua dfkit/jobwatch >/dev/null 2>&1     # baseline snapshot
-    if [ "$owner" = agent ]; then take_the_clock || return 1; fi
+    if [ "$owner" = agent ]; then
+        take_the_clock || return 1
+    else
+        case "$(run_lua lua 'print(df.global.pause_state)' 2>/dev/null)" in
+            true) pause=paused ;; *) pause=running ;;
+        esac
+        time_request_post "$request_id" "$days" "$start" "$start" "$pause" || return 1
+        request_live=1
+    fi
     waited=0; prev=$start; stalled=0
-    while [ "$waited" -lt $(( days * 60 + 200 )) ]; do
+    while :; do
         # sample as fast as the RPC allows; at 300fps a game day is ~4s, so this
         # catches dwarves picking up and finishing work instead of flying past it
         run_lua dfkit/jobwatch >/dev/null 2>&1
@@ -231,8 +270,13 @@ cmd_run() {   # advance N game days
         # top: the regime is a property of the moment, not of the invocation.
         if [ $(( waited % 10 )) -eq 0 ]; then
             owner=$(time_owner)
-            [ "$owner" = agent ] && [ "$driving" = 0 ] && take_the_clock
-            [ "$owner" = player ] && [ "$driving" = 1 ] && give_the_clock_back
+            if [ "$owner" = agent ] && [ "$driving" = 0 ]; then
+                [ "$request_live" = 1 ] && time_request_drop "$request_id"
+                request_live=0
+                take_the_clock
+            elif [ "$owner" = player ] && [ "$driving" = 1 ]; then
+                give_the_clock_back
+            fi
         fi
         # DF RE-PAUSES ITSELF, and unpausing once is not enough. Any
         # announcement does it -- and a fortress that has just been loaded
@@ -253,11 +297,18 @@ cmd_run() {   # advance N game days
         elif [ "$driving" = 1 ]; then
             run_lua dfkit/unpause >/dev/null 2>&1
         else
-            # Waiting out the whole window against a game the player has paused
-            # spends minutes to learn in the end what was already true after ten
-            # seconds. Say so early instead.
             stalled=$(( stalled + 1 ))
-            [ "$stalled" -ge 30 ] && break
+        fi
+        if [ "$owner" = player ] && [ $(( waited % 3 )) -eq 0 ]; then
+            if [ "$stalled" -gt 2 ]; then
+                case "$(run_lua lua 'print(df.global.pause_state)' 2>/dev/null)" in
+                    true) pause=paused ;; *) pause=stalled ;;
+                esac
+            else
+                pause=running
+            fi
+            time_request_post "$request_id" "$days" "$start" "$now" "$pause" || return 1
+            request_live=1
         fi
         prev=$now
     done
@@ -270,6 +321,8 @@ cmd_run() {   # advance N game days
         give_the_clock_back
     fi
     now=$(run_lua dfkit/tick)
+    [ "$request_live" = 1 ] && time_request_drop "$request_id"
+    request_live=0
     # Report the time that PASSED, not the time that was asked for. These come
     # apart: a run has returned "Advanced 1 day(s)" having moved a single tick,
     # because the unpause did not take. The old message was computed from $days
