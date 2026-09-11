@@ -75,7 +75,7 @@ fi
 # touch a file finds it 644 and cannot write it.
 umask 002
 
-MODELS="${PLAY_MODELS:-z-ai/glm-5.3-flash}"
+MODELS="${PLAY_MODELS:-deepseek/deepseek-v4.1-flash}"
 
 # ONE SESSION PER TURN. Sessions used to be one long-running context, and it
 # rotted: 1125 messages / ~484k tokens in, the agent was answering a user
