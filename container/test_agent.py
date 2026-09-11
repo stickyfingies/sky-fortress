@@ -24,6 +24,7 @@ import grp
 import os
 from pathlib import Path
 import pwd
+import re
 import subprocess
 import sys
 import time
@@ -104,6 +105,26 @@ def main():
     result = run_as('dwarf', 'sudo -n -u agent /bin/sh -c "echo REACHED"')
     check('sudo grants nothing but the turn script', 'REACHED' not in result.stdout,
           refused(result))
+
+    # --- DFHack is on the agent's PATH -------------------------------------
+    #
+    # AGENT.md says `dfhack-run ls`, and the binary lives in /opt/df. A turn
+    # reaches the agent through sudo, whose secure_path REPLACES the PATH it is
+    # given -- so the PATH that matters is sudo's, read out of sudoers, and not
+    # this process's. There is no game in this container, so "Could not connect"
+    # is the proof that the name resolved and the binary ran.
+    secure = re.search(r'secure_path="?([^"\n]+)', Path('/etc/sudoers').read_text())
+    path = secure.group(1) if secure else ''
+    result = run_as('agent', f'cd / && PATH="{path}" dfhack-run ls')
+    said = result.stdout + result.stderr
+    check('the agent can run dfhack-run by name, on the PATH sudo gives a turn',
+          'Could not connect' in said, f'PATH={path!r}: {refused(result)}')
+    check('and the locale warning it prints on every call is not passed on',
+          '_S_create_c_locale' not in said, refused(result))
+    # The binary's own status for "no game", not the filter's 0: a wrapper that
+    # swallows it turns a crashed client into an empty answer.
+    check("and its exit status is the binary's own", result.returncode == 2,
+          f'rc={result.returncode}')
 
     # --- the shared directory is genuinely shared --------------------------
     #

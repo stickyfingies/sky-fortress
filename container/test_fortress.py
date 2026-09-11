@@ -72,7 +72,7 @@ def clock_owner_stub(owner):
     back to "nobody is watching", and three checks written to catch the co-play
     regime quietly exercised the solo one instead.
     """
-    state = {'timeOwner': owner, 'timeRequest': None}
+    state = {'timeOwner': owner, 'timeRequest': None, 'refusePosts': False}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -87,6 +87,9 @@ def clock_owner_stub(owner):
             size = int(self.headers.get('Content-Length', '0'))
             body = json.loads(self.rfile.read(size) or b'{}')
             if self.path == '/api/time/request':
+                if state['refusePosts']:
+                    self.send_error(500)
+                    return
                 state['timeRequest'] = body
                 answer = body
             elif self.path == '/api/time/drop':
@@ -321,6 +324,11 @@ async def main():
     check('the fortress is still alive after time passed', tick() >= 0)
     check('dfk run reports the tick range the clock actually shows',
           f'[tick {before} -> {after}]' in text, text.strip().splitlines()[:1])
+    # Its cleanup trap once named a local that was gone by the time it fired,
+    # and every run ended on "request_id: unbound variable" -- on the agent's
+    # screen, after the report.
+    check('and it ends without a shell error', 'unbound variable' not in text,
+          text.strip()[-120:])
 
     # ...and now break the advance and require the failure to be reported as one.
     #
@@ -413,6 +421,36 @@ async def main():
               code == 0 and 'Advanced' in text, f'rc={code}: {text.strip()[:150]}')
         check('and its notification is cleared', state['timeRequest'] is None,
               state['timeRequest'])
+
+        # (a2) A run that GIVES UP part way must take its notice down too. That
+        #      cleanup is an EXIT trap, which fires after cmd_run has returned;
+        #      while the trap named cmd_run's local id it found nothing there,
+        #      dropped nothing, and the request stood for the rest of the turn
+        #      -- refusing every later `dfk run` in it as a conflict. A post the
+        #      server refuses is the early return a test can force.
+        dfk('raw', 'dfkit/pause')
+        state['timeOwner'] = 'player'
+        process = subprocess.Popen([DFK, 'run', '1'], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True,
+                                   env={**os.environ, 'DFK_SERVER': STUB})
+        for _ in range(100):
+            if state['timeRequest']:
+                break
+            await asyncio.sleep(.05)
+        posted = bool(state['timeRequest'])
+        state['refusePosts'] = True
+        try:
+            stdout, stderr = process.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            stdout, stderr = process.communicate(timeout=60)
+        state['refusePosts'] = False
+        text = stdout + stderr
+        check('a run that gives up part way takes its time request down with it',
+              posted and process.returncode == 1 and state['timeRequest'] is None,
+              f'posted={posted} rc={process.returncode} request={state["timeRequest"]}')
+        check('and says so without a shell error', 'unbound variable' not in text,
+              text.strip()[-120:])
 
         # (b) The player is playing. Time passes on its own, the agent watches
         #     it pass -- and the fortress is still RUNNING when the verb

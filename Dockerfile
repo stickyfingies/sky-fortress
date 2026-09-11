@@ -138,7 +138,8 @@ RUN chown -R root:root /opt/df \
     && install -o dwarf -g harness -m 2750 -d /opt/df/secrets \
     && for f in stdout.log stderr.log gamelog.txt errorlog.txt; do \
          install -o dwarf -g dwarf /dev/null "/opt/df/$f"; done \
-    && ln -s /app/dfkit/dfk /usr/local/bin/dfk
+    && ln -s /app/dfkit/dfk /usr/local/bin/dfk \
+    && ln -s /app/dfkit/lib/dfhack-run /usr/local/bin/dfhack-run
 USER dwarf
 # DF loads DFHack itself via dfhooks_dfhack.ini, so ./dwarfort stays the entry
 # point and its exit code still means what it did. LD_LIBRARY_PATH lets it find

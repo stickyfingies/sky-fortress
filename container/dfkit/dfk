@@ -236,7 +236,14 @@ cmd_run() {   # advance N game days
     request_id="run-$$-${RANDOM:-0}"
     # EXIT also covers the turn being stopped. The id prevents this cleanup
     # from erasing a newer request which happened to replace this process.
-    trap 'time_request_drop "$request_id" >/dev/null 2>&1' EXIT
+    #
+    # Expanded NOW, into the trap's own text. EXIT fires after cmd_run has
+    # returned, and `request_id` is a local: a trap that named the variable
+    # printed "request_id: unbound variable" at the end of every run, and when
+    # a run gave up early -- a tick it could not read, a post that failed --
+    # dropped nothing and stranded its request for the rest of the turn, which
+    # the server then held against every later `dfk run` as a conflict.
+    trap "time_request_drop '$request_id' >/dev/null 2>&1" EXIT
     if [ "$owner" = agent ]; then
         back_to_the_map
     fi
