@@ -123,13 +123,18 @@ def session_file(key, session):
     return matches[-1] if matches else None
 
 
-def read_transcript(path):
+def read_transcript(path, full=False):
     """One turn's steps, as rows the page can render without knowing pi.
 
     Read whole on every poll rather than tailed. The file is one turn -- tens of
     kilobytes -- and a tail would have to find a line boundary in a file being
     appended to right now; the truncation above is what actually bounds the
     response.
+
+    `full` is the export, and the opposite bargain: no caps, no row limit, and
+    the user row KEPT. It is fetched once, on a click, by someone taking the
+    whole turn somewhere else to study it -- and for that, the prompt the agent
+    was given is half the evidence. The pane stays bounded because it is polled.
 
     The last line of a live session is regularly a partial write, so an
     unparsable line is skipped rather than treated as the end of the file.
@@ -150,7 +155,12 @@ def read_transcript(path):
             if not isinstance(message, dict):
                 continue
             role, content = message.get('role'), message.get('content')
-            if role == 'user' or not isinstance(content, list):
+            if role == 'user':
+                if not full:
+                    continue
+                if isinstance(content, str):
+                    content = [{'type': 'text', 'text': content}]
+            if not isinstance(content, list):
                 continue    # `session`, `model_change` and the rest carry no role
             for part in content:
                 if not isinstance(part, dict):
@@ -166,7 +176,7 @@ def read_transcript(path):
                     kind = 'cmd'
                     text = arguments.get('command') or f'{part.get("name")} {json.dumps(arguments)}'
                 elif part.get('type') == 'text':
-                    kind = 'out' if role == 'toolResult' else 'say'
+                    kind = {'toolResult': 'out', 'user': 'user'}.get(role, 'say')
                     text = part.get('text') or ''
                 elif part.get('type') == 'thinking':
                     # `thinking`, NOT `text`. Written from the shape pi actually
@@ -181,11 +191,11 @@ def read_transcript(path):
                 if not kind or not str(text).strip():
                     continue
                 text = str(text).strip()
-                cap = TRANSCRIPT_CHARS[kind]
-                if len(text) > cap:
+                cap = None if full else TRANSCRIPT_CHARS[kind]
+                if cap and len(text) > cap:
                     text = text[:cap] + '\n...'
                 rows.append({'kind': kind, 'text': text})
-    return rows[-TRANSCRIPT_ROWS:]
+    return rows if full else rows[-TRANSCRIPT_ROWS:]
 
 
 def read_retirement(key):
@@ -1257,6 +1267,69 @@ async def turn_transcript(request):
     return web.json_response({'rows': rows}, headers={'Cache-Control': 'no-store'})
 
 
+EXPORT_HEADINGS = {'user': 'PROMPT', 'think': 'THINKING', 'say': 'AGENT', 'out': 'OUTPUT'}
+
+
+async def turn_transcript_text(request):
+    """One turn, WHOLE, as plain text -- the export the pane deliberately is not.
+
+    The pane caps every step and keeps the last TRANSCRIPT_ROWS of them, which
+    is right for something polled every three seconds and wrong for the one
+    thing a person copying a turn out for analysis needs: all of it. So this is
+    fetched once, and nothing in it is cut -- including the prompt the agent was
+    handed, which the pane drops as noise and an analysis needs as evidence.
+
+    Plain text and not pi's JSONL: every tool result in the JSONL is a
+    JSON-escaped string, which is unreadable to a person and costly to a model.
+    Served inline, so it opens in a tab where select-all works; the filename is
+    for Save As.
+
+    The guards are the transcript's own, in the same order, so this cannot be a
+    way round them.
+    """
+    session = request.match_info['session']
+    if not re.fullmatch(r'[0-9A-Za-z_-]{1,64}', session):
+        raise web.HTTPBadRequest(text='Not a turn id.')
+    key = fort_key(await game.identify())
+    if not key:
+        raise web.HTTPNotFound(text='No fortress is loaded, so there are no transcripts.')
+    record_path = turns_dir(key) / f'{session}.json'
+    if not record_path.is_file():
+        raise web.HTTPNotFound(text='No such turn.')
+    path = session_file(key, session)
+    if path is None:
+        # Pruning is the usual reason, and saying so is the difference between
+        # "the agent did nothing" and "that turn is too old to have kept". The
+        # twenty is the turn script's housekeeping, not a constant here.
+        raise web.HTTPNotFound(
+            text='This turn has no transcript on disk: either the agent never wrote a '
+                 'step, or it has been pruned -- a fortress keeps its last 20 transcripts.')
+    try:
+        rows = read_transcript(path, full=True)
+        record = json.loads(record_path.read_text())
+    except (OSError, ValueError) as error:
+        raise web.HTTPNotFound(text=f'Could not read the turn: {error}')
+    finished = record.get('finished')
+    lines = [f'TURN {session}  ({key})',
+             f'ASKED: {(record.get("instruction") or "").strip()}',
+             f'STARTED: {record.get("started") or "?"}',
+             (f'FINISHED: {finished}  exit {record.get("exit")}'
+              + ('  (stopped)' if record.get('stopped') else '')) if finished
+             else 'STILL RUNNING: this is the transcript so far.',
+             'NOT INCLUDED: the system prompt, which is pi\'s own plus /app/AGENT.md '
+             'as deployed when the turn ran.',
+             '']
+    for row in rows:
+        if row['kind'] == 'cmd':
+            lines += [f'$ {row["text"]}', '']
+        else:
+            lines += [f'--- {EXPORT_HEADINGS.get(row["kind"], row["kind"].upper())} ---',
+                      row['text'], '']
+    return web.Response(text='\n'.join(lines), content_type='text/plain', charset='utf-8',
+                        headers={'Cache-Control': 'no-store',
+                                 'Content-Disposition': f'inline; filename="{session}.txt"'})
+
+
 async def websocket(request):
     ws = web.WebSocketResponse(protocols=('binary',), max_msg_size=1024 * 1024, heartbeat=30)
     # Prepare before dialling x11vnc, so a refused connection cannot leak a socket.
@@ -1430,6 +1503,7 @@ def make_app(startup=True):
                     web.post('/api/turns/{session}/stop', stop_turn),
                     web.get('/api/turns/{session}/log', turn_log),
                     web.get('/api/turns/{session}/transcript', turn_transcript),
+                    web.get('/api/turns/{session}/transcript.txt', turn_transcript_text),
                     web.get('/websockify', websocket)])
     app.router.add_static('/novnc/', '/usr/share/novnc', show_index=False)
     app.router.add_static('/assets/', '/app/assets', show_index=False)

@@ -848,6 +848,79 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(server.web.HTTPBadRequest):
             await server.turn_transcript(request)
 
+    # -- the export: the same turn, whole ---------------------------------------
+
+    async def test_the_export_is_the_whole_turn_where_the_pane_is_cut(self):
+        """Every cut the pane makes, made here and shown NOT to be made there.
+
+        The row limit and the character cap are checked on the pane too, each
+        placed so the other cannot be what hid it: the long output is the LAST
+        row, inside the pane's window, so only the cap can cut its tail. That the
+        pane drops the prompt is the first transcript test's job, not this one's.
+        """
+        session = 't-whole'
+        self.a_turn_record(session)
+        long_output = 'DATE: 2nd Slate\n' + 'y' * 3000 + '\nTHE LAST LINE OF OUTPUT'
+        steps = [json.dumps({'message': {'role': 'assistant', 'content': [
+                     {'type': 'toolCall', 'name': 'bash',
+                      'arguments': {'command': f'dfk step {n}'}}]}})
+                 for n in range(server.TRANSCRIPT_ROWS + 10)]
+        self.a_session_file(session, ''.join(line + '\n' for line in [
+            json.dumps({'type': 'session', 'id': session}),
+            # A string and not a list: pi writes either, and the prompt is the
+            # one row the pane never had to read.
+            json.dumps({'message': {'role': 'user',
+                                    'content': 'WHAT CAME BEFORE. ' + 'x' * 5000 + ' dig a hall'}}),
+            *steps,
+            json.dumps({'message': {'role': 'toolResult', 'content': [
+                {'type': 'text', 'text': long_output}]}}),
+            '{"message": {"role": "assist',
+        ]))
+
+        response = await self.client.get(f'/api/turns/{session}/transcript.txt')
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertTrue(response.content_type.startswith('text/plain'))
+        self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
+        text = await response.text()
+        self.assertIn('WHAT CAME BEFORE. ' + 'x' * 5000 + ' dig a hall', text,
+                      'the prompt the agent was given is missing from the export, or cut')
+        self.assertIn(long_output, text, 'a long tool output was cut in the export')
+        self.assertIn('$ dfk step 0\n', text, 'the earliest steps were dropped from the export')
+        self.assertIn(f'$ dfk step {server.TRANSCRIPT_ROWS + 9}\n', text)
+        self.assertLess(text.index('WHAT CAME BEFORE'), text.index('$ dfk step 0\n'))
+        self.assertLess(text.index('$ dfk step 0\n'), text.index(long_output))
+
+        pane = json.dumps((await (await self.client.get(
+            f'/api/turns/{session}/transcript')).json())['rows'])
+        self.assertIn('DATE: 2nd Slate', pane, 'the long output fell out of the pane\'s window, '
+                                               'so the cap below proves nothing')
+        self.assertNotIn('y' * 3000, pane, 'the pane no longer caps a long output')
+        self.assertNotIn('"dfk step 0"', pane, 'the pane no longer keeps only the last rows')
+
+    async def test_an_export_with_no_file_says_why(self):
+        """404 and not an empty 200: a blank page saved for analysis reads as a
+        turn in which nothing happened. Pruning is named because it is the usual
+        reason, and the one a person cannot see from the page."""
+        self.a_turn_record('t-pruned')
+        response = await self.client.get('/api/turns/t-pruned/transcript.txt')
+        self.assertEqual(response.status, 404)
+        self.assertIn('pruned', await response.text())
+
+    async def test_the_export_keeps_the_transcripts_guards(self):
+        response = await self.client.get('/api/turns/t404/transcript.txt')
+        self.assertEqual(response.status, 404, 'a well-formed id did not reach the lookup')
+        self.assertIn('No such turn', await response.text())
+        request = mock.Mock(match_info={'session': '../../etc/passwd'})
+        with self.assertRaises(server.web.HTTPBadRequest):
+            await server.turn_transcript_text(request)
+        self.a_turn_record('t-mine')
+        self.a_session_file('t-theirs', json.dumps(
+            {'message': {'role': 'assistant',
+                         'content': [{'type': 'text', 'text': 'someone elses turn'}]}}) + '\n')
+        response = await self.client.get('/api/turns/t-mine/transcript.txt')
+        self.assertNotIn('someone elses turn', await response.text(),
+                         'a different turn\'s steps were exported as this one\'s')
+
     async def test_a_turn_log_cannot_be_asked_for_by_path(self):
         """With a fortress, and that is the point.
 

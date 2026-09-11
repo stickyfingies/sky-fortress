@@ -41,7 +41,7 @@ R2 keys are under `classic-53.16/<container-id>/`. Save archives cover DF's real
 
 ## Agent turns
 
-`POST /api/turn` with `{"instruction": "dig us a dining hall"}` hands the fortress to the agent for one turn. It returns as soon as the turn is claimed and spawned, not when it finishes — a turn runs for minutes, and nothing between the browser and the container will hold a request open that long. `GET /api/turns` lists the recent turn records and `GET /api/turns/<id>/log` is the live tail of one.
+`POST /api/turn` with `{"instruction": "dig us a dining hall"}` hands the fortress to the agent for one turn. It returns as soon as the turn is claimed and spawned, not when it finishes — a turn runs for minutes, and nothing between the browser and the container will hold a request open that long. `GET /api/turns` lists the recent turn records and `GET /api/turns/<id>/log` is the live tail of one. `GET /api/turns/<id>/transcript` is the agent's steps as the page polls them — deliberately cut, every step capped and only the last 150 kept — and `GET /api/turns/<id>/transcript.txt` is the same turn whole, as plain text, including the prompt the agent was given (the "Full transcript" link on an open turn). Only a fortress's last 20 transcripts are kept.
 
 **One turn at a time.** The claim and the spawn happen under the same lock the park countdown uses, so a second request is refused as *a turn is already running* rather than starting a second agent against the same fortress. A turn in flight also keeps the container awake: closing the last tab starts no countdown until the turn ends.
 

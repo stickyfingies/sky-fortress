@@ -494,6 +494,17 @@ function renderTurns(turns) {
       info.textContent = turn.exit === null ? 'Running…'
         : `${turn.stopped ? 'Stopped' : 'Finished'} ${when(turn.finished)}`
           + ` · save: ${turn.save ?? 'not attempted'}`;
+      // THE PANE BELOW IS CUT; this is not. The pane caps every step and keeps
+      // the last of them, because it is fetched every three seconds. The export
+      // is fetched once, on a click, and is the whole turn as plain text -- the
+      // thing to copy out when a turn needs studying somewhere else.
+      const full = document.createElement('a');
+      full.className = 'turn-export';
+      full.href = `/api/turns/${encodeURIComponent(turn.session)}/transcript.txt`;
+      full.target = '_blank';
+      full.rel = 'noopener';
+      full.textContent = 'Full transcript';
+      info.append(' · ', full);
       // Two panes, and they are not the same thing. The steps are what the
       // agent did, written by pi as it goes; the log is what the turn script
       // printed, which arrives all at once at the end. The steps go on top and
