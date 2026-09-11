@@ -106,6 +106,29 @@ try {
   console.log('Viewers after opening and closing the panel:', viewers);
   if (viewers < 1) bad('opening the panel dropped the screen connection');
 
+  // THE CHOICE HAS TO SURVIVE A RELOAD, because that is the only thing that
+  // makes closing the panel worth anything: a player who wants the whole
+  // window for the game would otherwise close it again on every visit, which
+  // is the tab switch back with an extra step. It is one `localStorage` read
+  // at load, and a check that only ever ran in a fresh profile never touched
+  // it -- so close it here, both ways.
+  await page.locator('#tab-fortress').click();
+  await page.waitForSelector('#agent', {state:'hidden'});
+  await page.reload({waitUntil:'load'});
+  await page.waitForSelector('#screen canvas', {state:'visible'});
+  await page.waitForTimeout(1200);
+  const shutAfterReload = await page.locator('#agent').isHidden();
+  console.log('Panel closed, then reloaded -> still closed:', shutAfterReload);
+  if (!shutAfterReload) bad('closing the panel did not survive a reload');
+  await page.locator('#tab-agent').click();
+  await page.waitForSelector('#agent', {state:'visible'});
+  await page.reload({waitUntil:'load'});
+  await page.waitForSelector('#screen canvas', {state:'visible'});
+  await page.waitForTimeout(1200);
+  const openAfterReload = await page.locator('#agent').isVisible();
+  console.log('Panel open, then reloaded -> still open:', openAfterReload);
+  if (!openAfterReload) bad('the panel did not come back open after a reload');
+
   // And the pane itself does something.
   await page.locator('#tab-agent').click();
   await page.waitForSelector('#instruction', {state:'visible'});
