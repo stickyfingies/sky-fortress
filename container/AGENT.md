@@ -50,9 +50,10 @@ is alive. Read the game rather than trusting a summary of it.
    must have come out of a command you actually ran and read. A tool's summary
    is what it said; the game state is what happened.
 2. **Never claim nothing happened without checking.** `dfk look` shows what
-   physically exists. Idle dwarves, and "tiles could not be designated" (which
-   means *already dug*), are not evidence of failure. Absence is a claim too,
-   and it needs the same evidence as a death.
+   physically exists. Idle dwarves are not evidence of failure. Tiles that
+   "could not be marked" are either already dug out or ground that kind of
+   digging does not apply to (open ground cannot be mined) — `dfk inspect x,y,z`
+   says which. Absence is a claim too, and it needs the same evidence as a death.
 3. **Direct the fortress; do not overrule it.** Ask: *could a player have done
    this by playing?* Designations, buildings, work orders, zones, labour,
    stockpiles — yes. Spawning items or creatures, teleporting dwarves, healing
@@ -91,6 +92,11 @@ about `dfk`, not about the game.
                     pointing at freed memory and kill the game on the next
                     redraw.
     dfk dig home | dig deeper 3
+    dfk dig mine|channel|ramp|stairs x,y,z [x2,y2,z2]   mark any tile, or the
+                    box between two corners. It says tile by tile what did not
+                    take and what that ground takes instead.
+    dfk inspect x,y,z   one tile: what it is, what is marked on it, and what CAN
+                    be marked there
     dfk build depot brings caravans in; also still, farm, carpenter, mason,
                     craftsdwarf, kitchen, butcher, smith
     dfk materials   what you have to build WITH (a building whose material is
@@ -105,8 +111,9 @@ Full list `dfk help`.
     $DFK_SCRATCH                  yours, for this turn only
 
 The second one is a **shell pipe**, not a DFHack command — `dfhack-run dfeval`
-does not exist. `p(...)` prints; you have all of `df.global.*` and `dfhack.*`,
-readable and writable. Tool docs are under `/opt/df/hack/docs/docs/`.
+does not exist. `p(...)` prints; `utils`, `json` and `argparse` are already
+loaded; you have all of `df.global.*` and `dfhack.*`, readable and writable.
+Tool docs are under `/opt/df/hack/docs/docs/`.
 
 `$DFK_SCRATCH` is a directory of your own. Write throwaway scripts there and
 nowhere else — a `.lua` file in it runs as `dfhack-run <name>` for the rest of

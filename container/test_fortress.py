@@ -12,7 +12,7 @@ What it proves, in order:
   2. The verbs answer from the live fort, and `dfk where` persists an anchor.
   3. Time passes and the fortress survives it -- `dfk run` moves the clock, and
      says so with the range the clock actually shows.
-  4. `dfk run` REPORTS FAILURE when time does not pass, proved by stubbing the
+  4. `dfk run` never reports time that did not pass, proved by stubbing the
      unpause out from under it. A verb that cannot fail is not a check.
   5. Refusals refuse: `dfk cancel` on a bad id, and with no argument at all,
      exit non-zero rather than printing usage and reporting success.
@@ -226,6 +226,12 @@ async def main():
                                capture_output=True, text=True, timeout=60)
     check('the dfeval bridge answers from inside the game', '42' in evaluated.stdout,
           (evaluated.stdout + evaluated.stderr).strip()[:120])
+    walked = subprocess.run(['/app/dfkit/lib/dfeval'], capture_output=True, text=True, timeout=60,
+                            input='local n = 0 for _ in utils.listpairs(df.global.world.jobs.list) '
+                                  'do n = n + 1 end p("JOBS", n)\n')
+    check('dfeval has utils loaded, so a linked list walks without a require',
+          bool(re.search(r'JOBS\t\d+', walked.stdout)) and 'ERROR' not in walked.stdout,
+          walked.stdout.strip()[:120])
     screen = subprocess.run(['/app/dfkit/lib/dfscreen'], capture_output=True,
                             text=True, timeout=60)
     check('dfscreen renders the tile buffer', 'focus:' in screen.stdout,
@@ -334,14 +340,28 @@ async def main():
         stubbed = dfhack.strip(await dfhack.run('dfkit/unpause'))
         check('the stub is what unpause resolves to now', 'STUBBED' in stubbed, stubbed[:80])
         dfk('raw', 'dfkit/pause')
-        # A run that can never advance waits out its whole window before saying
-        # so -- ~260 samples, a little over two minutes -- because giving up
-        # early on a fortress that is merely slow would be its own lie. That is
-        # the behaviour under test, so allow for it rather than timing out here
-        # and blaming the verb.
-        code, text = dfk_full('run', '1', timeout=300)
-        check('dfk run reports failure when no time passes',
-              code != 0 and 'TIME DID NOT PASS' in text, f'rc={code}: {text.strip()[:160]}')
+        # A run whose clock cannot move no longer ends on its own: since 8041700
+        # it has no window, so that a run waiting on a player is never cut
+        # short. Waiting for it here was a five-minute timeout in every tier-2
+        # run. What can be checked in bounded time is the half that matters --
+        # it must not report a day that did not pass -- so it is watched for
+        # twenty seconds, several game days at the speed the run above moved
+        # at, and then stopped.
+        stuck_at = tick()
+        process = subprocess.Popen([DFK, 'run', '1'], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        try:
+            stdout, stderr = process.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            stdout, stderr = process.communicate(timeout=60)
+        text = stdout + stderr
+        check('dfk run does not report a day that did not pass', 'Advanced' not in text,
+              f'rc={process.returncode}: {text.strip()[:160]}')
+        check('and the clock really did stand still', 0 <= tick() - stuck_at <= 2,
+              f'tick {stuck_at} -> {tick()}')
+        # A stopped run never gets to hand the speed back.
+        dfk('raw', 'dfkit/fastforward', '100')
     finally:
         subprocess.run(['/app/dfkit/lib/dfeval'], text=True, capture_output=True, timeout=60,
                        input=f'print(dfhack.internal.removeScriptPath("{front}"))\n')

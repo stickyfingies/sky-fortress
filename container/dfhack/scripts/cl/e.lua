@@ -12,7 +12,12 @@ local function p(...)
     for i = 1, n do t[i] = tostring((select(i, ...))) end
     print(table.concat(t, '\t'))
 end
-local env = setmetatable({p = p}, {__index = _ENV})
+-- The libraries a one-liner reaches for, already loaded. Without them
+-- `utils.listpairs(...)` -- the way a DF linked list is walked -- dies on a nil
+-- index, and an agent that has to spend a retry learning to type `require`
+-- spends it in the turn that least needs the distraction.
+local env = setmetatable({p = p, utils = require('utils'), json = require('json'),
+                          argparse = require('argparse')}, {__index = _ENV})
 local fn, err = load(code, 'dfin', 't', env)
 if not fn then print('COMPILE ERROR: ' .. tostring(err)) return end
 local ok, rerr = pcall(fn)

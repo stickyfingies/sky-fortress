@@ -866,16 +866,38 @@ explain_dig() {  # rewrite quickfort's counts into something not misleading
     sed -e 's/^run .*successfully completed$/(order accepted)/' \
         -e 's/^Blueprint statistics:$//' \
         -e 's/Tiles designated for digging: \(.*\)/  \1 new tile(s) marked for digging./' \
-        -e 's/Tiles that could not be designated for digging: \(.*\)/  \1 tile(s) were skipped - almost always because they are ALREADY DUG. This is normal, not a failure. Run `dfk look` to see what actually exists./' \
+        -e 's/Tiles that could not be designated for digging: \(.*\)/  \1 tile(s) could not be marked - either already dug out, or ground this kind of digging does not apply to (open ground cannot be mined). `dfk look` shows what has been dug; `dfk inspect x,y,z` says which it is for any one tile./' \
         -e 's/Tiles undesignated for digging: \(.*\)/  \1 tile(s) unmarked./' \
       | grep -v '^$'
+}
+
+# Tile coordinates out of either spelling -- `10,20,30`, as every other verb
+# takes them, or `10 20 30` -- into NUMS, one number per element.
+read_coords() {
+    read -ra NUMS <<<"$(printf '%s ' "$@" | tr ',' ' ')"
+    local v
+    for v in ${NUMS[@]+"${NUMS[@]}"}; do
+        case "$v" in *[!0-9]*) return 1 ;; esac
+    done
+}
+
+cmd_inspect() {
+    [ "${1:-}" = tile ] && shift
+    if ! read_coords "$@" || [ "${#NUMS[@]}" -ne 3 ]; then
+        echo "usage: dfk inspect x,y,z" >&2
+        return 2
+    fi
+    run_lua dfkit/inspect "${NUMS[@]}"
 }
 
 cmd_dig() {
     local what="${1:-home}"; shift || true
     local ax ay az
-    read -r ax ay az < <(anchor)
-    [ -z "${az:-}" ] && { echo "ERROR: could not locate the fortress" >&2; return 1; }
+    case "$what" in
+      home|deeper)
+        read -r ax ay az < <(anchor)
+        [ -z "${az:-}" ] && { echo "ERROR: could not locate the fortress" >&2; return 1; } ;;
+    esac
     case "$what" in
       home)
         # A down stair carved from the surface floor, then a hall on the soil
@@ -900,7 +922,22 @@ cmd_dig() {
         # a file generated to order -- which is what could not be written.
         run_lua quickfort run dfkit_deeper.csv -c "$ax,$ay,$((az-1))" -r "down,$n" | explain_dig
         ;;
-      *) echo "usage: dfk dig home | dfk dig deeper <levels>" >&2; return 2 ;;
+      # Any tile or box, as data handed to quickfort rather than a blueprint
+      # file, and reported tile by tile off the map -- see dfkit/dig.lua.
+      mine|channel|ramp|stairs|down-stair|up-stair|up-down-stair|clear)
+        if ! read_coords "$@" || { [ "${#NUMS[@]}" -ne 3 ] && [ "${#NUMS[@]}" -ne 6 ]; }; then
+            echo "usage: dfk dig $what x,y,z [x2,y2,z2]   (one tile, or the box between two corners)" >&2
+            return 2
+        fi
+        local out
+        out=$(run_lua dfkit/dig "$what" "${NUMS[@]}") || return 1
+        printf '%s\n' "$out"
+        # An order that marked nothing is an outcome, and not a success.
+        case "$out" in *'NOTHING WAS MARKED'*) return 1 ;; esac
+        ;;
+      *) echo "usage: dfk dig home | deeper <levels> | <kind> x,y,z [x2,y2,z2]" >&2
+         echo "  kinds: mine channel ramp stairs down-stair up-stair up-down-stair clear" >&2
+         return 2 ;;
     esac
 }
 
@@ -1100,6 +1137,7 @@ case "${1:-help}" in
     unpause)  shift; run_lua dfkit/unpause ;;
     where)    shift; run_lua dfkit/where ;;
     look)     shift; run_lua dfkit/look ;;
+    inspect)  shift; cmd_inspect "$@" ;;
     blueprints) shift; run_lua quickfort list "$@" ;;
     dig)      shift; cmd_dig "$@" ;;
     build)    shift; cmd_build "$@" ;;
@@ -1137,11 +1175,19 @@ dfk - control the fortress.
   dfk where           the fortress anchor point
   dfk look            what has ACTUALLY been dug - check this before concluding
                       that an order failed
+  dfk inspect x,y,z   one tile in words: what it is, what is marked on it, and
+                      what CAN be marked there. Ask this when a dig will not take
   dfk findspot <w> <h> surface|under   free w x h floor to build on. ASK THIS
                       rather than guessing coordinates
   dfk blueprints [q]  list ready-made fortress blueprints
   dfk dig home        carve a stairway down and a hall - START HERE
   dfk dig deeper <n>  extend the stairway n levels further down
+  dfk dig <kind> x,y,z [x2,y2,z2]
+                      mark one tile, or the box between two corners. Kinds:
+                      mine channel ramp stairs down-stair up-stair up-down-stair,
+                      and clear to unmark. Says tile by tile what did not take,
+                      and what that ground takes instead. Open ground cannot be
+                      mined: the way down from it is a channel or stairs
   dfk trade status    the depot, the caravans, and what is blocking a trade
   dfk trade open      open the depot sheet and the trade screen
   dfk trade request|goods   ask for the broker, or pick goods to haul
