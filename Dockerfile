@@ -17,6 +17,40 @@ RUN curl -fL --retry 3 https://bay12games.com/dwarves/df_53_16_linux.tar.bz2 -o 
 RUN curl -fL --retry 3 https://github.com/DFHack/dfhack/releases/download/53.16-r1.1/dfhack-53.16-r1.1-Linux-64bit.tar.bz2 -o /tmp/dfhack.tar.bz2 \
     && echo '87e041a3e9d260fd9295170182a90eb27ea3c92f05471e4e65259b32f7cb0204  /tmp/dfhack.tar.bz2' | sha256sum -c - \
     && tar -xjf /tmp/dfhack.tar.bz2 && rm /tmp/dfhack.tar.bz2
+# HEWN 1.05, the graphics pack. Baked into the vanilla modules rather than
+# installed as a mod: a mod has to be switched on in DF's world-creation menu
+# with nine vanilla modules switched off, and the player never sees that menu.
+# Overwriting vanilla also reaches fortresses that already exist -- a 53.x save
+# carries no raws, so a restored fort is drawn with whatever this install holds.
+# That was checked by loading the tier-2 fixture, not assumed.
+#
+# Downloaded here and not committed, because HEWN states no licence.
+#
+# Where things go, per HEWN's Readme for Classic:
+#   objects/         over the same-named files in vanilla_materials and
+#                    vanilla_plants; they differ from 53.16's only in tile and
+#                    colour tokens
+#   graphics/        into vanilla_interface, where its graphics_interface.txt
+#                    replaces graphics_classic.txt ID for ID
+#   manual install/  over the install: colours, background, and DFHack's own
+#                    art -- which is why this step comes after DFHack
+#
+# 53.16 writes non-fatal complaints to errorlog.txt about tokens HEWN takes from
+# later versions (AMETHYSTENROD, CONDITION_SYN_CLASS). The fort still loads.
+RUN curl -fL --retry 3 'https://dffd.bay12games.com/download.php?id=17744&f=HEWN1.05.zip' -o /tmp/hewn.zip \
+    && echo 'b7d9aa7148a4e7a53f413c6d1498ad848c894744b10ae360e165cf57bd5e2812  /tmp/hewn.zip' | sha256sum -c - \
+    && python3 -m zipfile -e /tmp/hewn.zip /tmp/hewn && rm /tmp/hewn.zip \
+    && for f in /tmp/hewn/HEWN/objects/*.txt; do \
+         dest=$(find data/vanilla -path '*/objects/*' -name "$(basename "$f")"); \
+         [ -n "$dest" ] || { echo "HEWN: no vanilla file for $f" >&2; exit 1; }; \
+         cp "$f" "$dest"; done \
+    && rm data/vanilla/vanilla_interface/graphics/graphics_classic.txt \
+    && cp -r /tmp/hewn/HEWN/graphics/. data/vanilla/vanilla_interface/graphics/ \
+    && cp -r "/tmp/hewn/HEWN/manual install/data/." data/ \
+    && cp -r "/tmp/hewn/HEWN/manual install/hack/." hack/ \
+    && rm -rf /tmp/hewn \
+    && sed -i 's/\[USE_CLASSIC_ASCII:YES\]/[USE_CLASSIC_ASCII:NO]/' prefs/init.txt \
+    && grep -q '\[USE_CLASSIC_ASCII:NO\]' prefs/init.txt
 # Three principals, because two of them are not the same principal.
 #
 #   dwarf   runs DF and the web server

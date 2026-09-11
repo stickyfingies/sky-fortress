@@ -249,6 +249,25 @@ def write_pin(key, session):
 
 def clear_pin():
     pin_path().unlink(missing_ok=True)
+
+
+def graphics_on():
+    """Keep HEWN on after a restore brought the ASCII setting back.
+
+    The image bakes HEWN in and sets USE_CLASSIC_ASCII:NO, but prefs/ rides in
+    every snapshot, and every snapshot written before HEWN says YES. Restoring
+    one quietly puts the fortress back in ASCII, and nothing would ever say
+    so. Only that one token is touched: the rest of the file is the player's.
+    Latin-1 so DF's CP437 bytes survive the round trip unchanged.
+    """
+    init = saves.ROOT / 'prefs' / 'init.txt'
+    if not init.is_file():
+        return
+    text = init.read_text(encoding='latin-1')
+    if '[USE_CLASSIC_ASCII:YES]' in text:
+        init.write_text(text.replace('[USE_CLASSIC_ASCII:YES]', '[USE_CLASSIC_ASCII:NO]'),
+                        encoding='latin-1')
+        print('Restored prefs asked for classic ASCII; switched back to graphics.', flush=True)
 # Keep the last N turn records. Same bound, same reason as the turn script's own
 # housekeeping: everything here rides in every R2 snapshot.
 KEEP_TURNS = 20
@@ -897,6 +916,7 @@ async def restore_game():
         # hand the new container a turn that does not exist and a fortress
         # every gated verb refuses to touch.
         clear_pin()
+        graphics_on()
         game.phase = 'ready'
     except Exception as error:
         game.phase = 'restore-failed'

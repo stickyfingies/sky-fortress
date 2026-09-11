@@ -706,6 +706,21 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(server.pin_path().exists(),
                          'a restored pin outlived the container that wrote it')
 
+    async def test_a_backup_from_before_graphics_does_not_turn_them_off(self):
+        """prefs/ is in every snapshot, and every one older than HEWN says ASCII.
+
+        The restore is stubbed; what it leaves on disk is not. The rest of the
+        file must come through untouched -- it is the player's, not the image's.
+        """
+        prefs = self.directory / 'prefs'
+        prefs.mkdir()
+        (prefs / 'init.txt').write_text('[SOUND:NO]\n[USE_CLASSIC_ASCII:YES]\n[FPS:NO]\n')
+        with mock.patch.object(server.saves, 'ROOT', self.directory), \
+             mock.patch.object(server.saves, 'restore', mock.AsyncMock(return_value=None)):
+            await server.restore_game()
+        self.assertEqual((prefs / 'init.txt').read_text(),
+                         '[SOUND:NO]\n[USE_CLASSIC_ASCII:NO]\n[FPS:NO]\n')
+
     async def test_the_turn_list_says_why_it_is_empty_with_no_fortress(self):
         self.probe.return_value = {**self.probe.return_value, 'identity': None}
         listed = await (await self.client.get('/api/turns')).json()
