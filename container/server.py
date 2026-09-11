@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import time
 
 from aiohttp import web, WSMsgType
@@ -52,6 +53,19 @@ KEYFILE = Path(os.environ.get('OPENROUTER_KEYFILE', '/opt/df/secrets/openrouter.
 # fortress that comes back from R2 brings its recent turns with it -- which is
 # also what a fresh turn carries forward (EXECUTIVE-CORE.md 8.3).
 PLAY = os.environ.get('PLAY_BIN', '/app/dfkit/play')
+# HOW A TURN IS STOPPED, and why it is a separate program run as a different
+# user. The server is `dwarf` and the turn's processes are `agent`, so this
+# process cannot signal its own turn's process group: killpg checks permission
+# per member and returns EPERM. `dfkit/stop` is the one line of privilege that
+# closes that gap, reached through a NOPASSWD sudoers rule that permits exactly
+# it. The whole argument, and the two stops that do NOT work, are in that file.
+#
+# Overridable for the same reason PLAY_BIN is: the unit tests run the server and
+# a fake turn as ONE user, where the privilege boundary this exists to cross does
+# not exist. That is a real limit of those tests and not a thing to paper over --
+# the sudo hop is asserted in test_agent.py, which runs as root in the image and
+# can be both users. See EXECUTIVE-CORE.md.
+STOP = shlex.split(os.environ.get('STOP_BIN', 'sudo -u agent /app/dfkit/stop'))
 HARNESS = Path(os.environ.get('DFK_HARNESS', str(saves.ROOT / saves.HARNESS)))
 
 
@@ -394,6 +408,14 @@ class Game:
                 'lastOrigin': self.last_origin, 'error': self.error,
                 'viewers': self.viewers,
                 'turns': self.turns,
+                # WHICH turn, so the page has something to aim a stop at, and
+                # whether one is already on its way out. Read from the slot
+                # rather than tracked twice: `turns` is the claim and this is
+                # the process, and a page that could see them disagree would
+                # offer a stop for a turn that no longer has one.
+                'turn': (running_turn and
+                         {'session': running_turn['session'],
+                          'stopping': running_turn['stopping']}),
                 # Read, never written: `identify()` fills these in and the UI
                 # names the fortress from them. `fortress` null with no
                 # `fortressError` means DF is between fortresses, which is a
@@ -672,6 +694,28 @@ def prune_turns(key):
         path.with_suffix('.log').unlink(missing_ok=True)
 
 
+# THE RUNNING TURN, so that something can be done to it while it runs.
+#
+# One slot and not a table, because one turn at a time is already enforced at
+# the claim (Game.turn_started) -- a table would be a second, weaker copy of
+# that fact, able to disagree with it.
+#
+# `proc` is the asyncio child the server holds. It is also the SAFETY ARGUMENT
+# for signalling by process group: the turn is spawned with
+# start_new_session=True, so the process group id IS this pid, and the kernel
+# cannot recycle that pid while the child is still unreaped. `returncode is
+# None` therefore means "that group is still mine", and it is checked before
+# anything is signalled.
+#
+# `stopped` is INTENT, recorded here when the player asks, and it is why the
+# record does not try to read a stop out of the exit code. It cannot: sudo
+# re-raises the signal to itself, so what lands in `returncode` is -15, while a
+# shell reporting the same death says 143, and a turn that TERMs itself for its
+# own reasons is indistinguishable from either. What the player asked for is
+# knowable only where they asked for it.
+running_turn = None
+
+
 async def run_turn(key, session, instruction):
     """Run one turn to completion, then save the fortress, then release it.
 
@@ -687,6 +731,7 @@ async def run_turn(key, session, instruction):
     a caller told the fortress is gone will go looking for a crash that never
     happened.
     """
+    global running_turn
     record = {'session': session, 'instruction': instruction, 'exit': None,
               'started': datetime.now(timezone.utc).isoformat(),
               'finished': None, 'report': '', 'save': None}
@@ -698,6 +743,11 @@ async def run_turn(key, session, instruction):
             try:
                 turn = await asyncio.create_subprocess_exec(
                     PLAY, instruction, cwd=saves.ROOT,
+                    # ITS OWN SESSION, so the turn has a process group of its
+                    # own to be stopped by. Without this the turn's children sit
+                    # in the SERVER's group, and the group signal that stops a
+                    # turn would stop the server with it.
+                    start_new_session=True,
                     # The turn script names its own session directory from this,
                     # so the transcript and the record here share one id. WHICH
                     # fortress it writes that directory under is not passed here
@@ -712,6 +762,12 @@ async def run_turn(key, session, instruction):
                 sink.write(f'could not start {PLAY}: {error}\n')
                 record['exit'] = 127
                 raise
+
+            # The slot opens the moment there is something to stop, and only
+            # then. Before this line there is no process and `stop` has nothing
+            # to say but "no turn is running", which is the truth.
+            running_turn = {'session': session, 'proc': turn,
+                            'stopping': False, 'stopped': False}
 
             async def pump(stream, mark, keep):
                 # Kept apart on the way in. Merging them is what once let pi's
@@ -736,6 +792,22 @@ async def run_turn(key, session, instruction):
         record['report'] = f'The turn could not be run: {error}'
         print('Turn failed to run:', error, flush=True)
     finally:
+        # CLOSE THE SLOT FIRST. Everything below this can block -- the save
+        # talks to DFHack and then to R2 -- and for the whole of that a stale
+        # slot would offer a stop button for a turn whose process is already
+        # reaped, pointing at a pid the kernel is free to hand to someone else.
+        was = running_turn
+        running_turn = None
+        # WHAT THE PLAYER ASKED FOR, read from where they asked for it rather
+        # than guessed from the exit code (see the slot's own comment). The
+        # sentence is the one a turn lost to a container shutdown gets, and
+        # deliberately the same: both are a turn cut off part-done, and the only
+        # honest thing to say about either is which part.
+        if was and was.get('stopped') and was['session'] == session:
+            record['stopped'] = True
+            record['report'] = ((record.get('report') or ''.join(report)).rstrip() + '\n'
+                                'Stopped by you. What it had already done to the '
+                                'fortress is done; what it had not is not.').strip()
         record['report'] = record['report'] or ''.join(report).strip()
         record['finished'] = datetime.now(timezone.utc).isoformat()
         # Save first, release second -- see the docstring. Both in the finally,
@@ -957,6 +1029,73 @@ async def start_turn(request):
         await game.turn_finished()
         raise
     return web.json_response({'session': session, **game.status()}, status=202)
+
+
+async def stop_turn(request):
+    """Stop the running turn, because the player said so.
+
+    NOT ROUTED THROUGH identify(). Every other turn endpoint asks which fortress
+    is loaded and refuses if it cannot tell -- right for reading a history,
+    wrong here. `identify()` fails on a DFHack that has stopped answering, and a
+    DFHack that has stopped answering is one of the reasons a player reaches for
+    this button. The running turn is a server-global fact; stopping it needs
+    nobody's permission but the player's.
+
+    Stopping is not destructive and there is no confirmation. What the agent has
+    already done to the fortress is done -- it is in the running game -- and the
+    save in run_turn's `finally` keeps it. Throwing that away instead would be
+    reloading to undo a turn, which is the one thing this harness will not do.
+    """
+    session = request.match_info['session']
+    turn = running_turn
+    if not turn or turn['session'] != session:
+        # Includes the ordinary race: the turn ended between the page's last
+        # poll and the click. 404 rather than an error, because nothing is
+        # wrong -- there is simply no longer a turn by that name to stop.
+        raise web.HTTPNotFound(text='No turn by that name is running.')
+    if turn['stopping']:
+        raise web.HTTPConflict(text='That turn is already being stopped.')
+
+    # INTENT BEFORE THE SIGNAL, both flags, and the order matters: the turn can
+    # die between here and the next await, and the record is written by whoever
+    # notices first. A stop recorded after the process is gone is a stop nobody
+    # can prove happened.
+    turn['stopping'] = True
+    turn['stopped'] = True
+
+    proc = turn['proc']
+    if proc.returncode is not None:
+        # Reaped already. Do not signal: with the child reaped the pid is the
+        # kernel's to reuse, and the group that pid names may belong to somebody
+        # else entirely. The turn is over; `stopped` above is already recorded,
+        # and run_turn's `finally` will say so.
+        return web.json_response({'stopped': session, 'note': 'the turn had already finished'})
+
+    # The pgid IS the pid: the turn was spawned with start_new_session=True.
+    try:
+        stopper = await asyncio.create_subprocess_exec(
+            *STOP, str(proc.pid),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(stopper.communicate(), timeout=30)
+    except Exception as error:
+        # BOTH FLAGS BACK. Intent-before-signal is right for the crossing race,
+        # where the turn ends on its own a moment after the click and the
+        # player did ask for the stop. A stopper that threw or exited non-zero
+        # is not that: the turn may well still be running and go on to finish
+        # by itself, and a record that says `Stopped by you` about a turn
+        # nothing stopped is the instrument lying about its own failure.
+        turn['stopping'] = turn['stopped'] = False
+        raise web.HTTPInternalServerError(text=f'Could not stop the turn: {error}')
+    said = out.decode('utf-8', 'replace').strip()
+    print(f'Turn {session} stopped by request: {said or "no output"}', flush=True)
+    if stopper.returncode != 0:
+        turn['stopping'] = turn['stopped'] = False
+        raise web.HTTPInternalServerError(
+            text=f'Could not stop the turn: {said or f"stopper exited {stopper.returncode}"}')
+    # Returns as soon as the processes are signalled, not when the record is
+    # written: run_turn still has a save to do, and the page follows that
+    # through /api/turns exactly as it follows a turn that ended on its own.
+    return web.json_response({'stopped': session, 'note': said})
 
 
 async def list_turns(request):
@@ -1214,6 +1353,7 @@ def make_app(startup=True):
                     web.get('/api/turns', list_turns),
                     web.post('/api/screen/take', take_screen),
                     web.post('/api/screen/drop', drop_screen),
+                    web.post('/api/turns/{session}/stop', stop_turn),
                     web.get('/api/turns/{session}/log', turn_log),
                     web.get('/api/turns/{session}/transcript', turn_transcript),
                     web.get('/websockify', websocket)])

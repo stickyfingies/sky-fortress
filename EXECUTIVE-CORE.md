@@ -2548,3 +2548,144 @@ after (green, the numbers above), and the phone blocks ran unchanged in both.
 `SMOKE_TURN=1` remains known-red for the reason in 12: the UI container has no
 fortress, so no turn row can open. That block is where a browser would finally
 render the steps pane, and it is still where it does not.
+
+
+## 14. A stop button, and the two stops that do not work
+
+A turn runs for minutes and until now nothing could end one. The player asked
+for a control to stop the agent -- "a classic red square" -- and the button is
+the easy half. What it has to do to the process tree is not.
+
+### 14.1 The tree, and why the obvious stop is wrong
+
+A turn is three processes deep, across a privilege boundary:
+
+    sudo (root, real uid dwarf)  ->  play (agent)  ->  pi (agent)
+
+The server is `dwarf` and holds the top one. Two stops suggest themselves and
+both are wrong, which was established by probe in the image rather than by
+reading:
+
+* **TERM to the pid the server holds.** sudo forwards it, `play` dies -- and
+  bash does not forward signals to its children, so **pi survives with ppid 1**.
+  Measured: the grandchild was still running after the parent was reaped. The
+  server's `wait()` returns, the record is written, the pin is cleared and the
+  claim released, and the next turn is admitted against a fortress the first
+  agent is still playing. That is precisely the interleaving that
+  `turn_started()` and the pin exist to prevent, reached by way of the stop
+  button.
+
+  That second sentence has a hidden dependency worth stating, because getting
+  it wrong changes the bug: the server only carries on if it sees EOF, and it
+  sees EOF because `play` hands pi **neither** of the server's pipes -- stdout
+  goes into `out=$(pi ...)` and stderr into a temp file. An orphan holding the
+  server's stdout would hang `run_turn` on the pump instead, which is a
+  different failure with a different symptom -- a turn stuck on "Stopping" for
+  ever, claim held, agent still playing -- and it is the one the first draft of
+  the fixture actually produced. See 14.3.
+* **killpg from the server.** The right target, the wrong signaller: the group's
+  members are owned by `agent`, killpg checks permission per member, and `dwarf`
+  gets EPERM. Measured: `kill: Operation not permitted`, nothing died.
+
+So the group is signalled by someone who owns it. `dfkit/stop` takes a process
+group id, TERMs it, and KILLs it if it has to, and `dwarf` may run it as `agent`
+through one NOPASSWD sudoers rule. The server spawns the turn with
+`start_new_session=True`, which is what gives the turn a group of its own -- and
+the pgid is then the pid the server already holds, which cannot be recycled
+while that child is unreaped. That last sentence is the entire safety argument
+for signalling a group by number, and it is why `proc.returncode is None` is
+checked before anything is sent.
+
+### 14.2 The finding: a test that agrees with the code because both are one user
+
+`test_turns.py` runs the server and a fake turn as ONE user. The privilege
+boundary that makes this whole design necessary **is not present there**, so a
+stopper written as a plain `os.killpg` passes every test in that file and then
+returns EPERM in the image. It is 12's lesson in a new shape -- there, a fixture
+written from the same misreading as the code; here, a fixture that cannot
+express the constraint the code exists to satisfy. That is not a prediction:
+the plain-`killpg` server was built and run, and it passed all 44 tests it was
+put to.
+
+The split that follows:
+
+* the ORPHAN is asserted in `test_turns.py`, where it is free -- bash fails to
+  forward signals regardless of who owns what -- by `pgrep` on a marked
+  grandchild, because the exit code is identical whether or not the agent
+  survived;
+* the BOUNDARY is asserted in `test_agent.py`, which runs as root in the image
+  and can be both principals, against the real sudoers rule: that `dwarf`
+  cannot signal the group, that the shipped stopper can, and that the
+  grandchild dies.
+
+Neither file can check the other's half. Saying so is the point.
+
+### 14.3 The fixture has to imitate the pipes too, not just the shape
+
+The orphan test fakes `play` as a parent waiting on a marked grandchild. The
+first version let the grandchild inherit its stdio, which is the one detail real
+`play` does not do -- and so the negative control did not fail where it was
+aimed. It ERRORED, 63.7s, on `run_turn`'s 30-second wait, twice: the orphan held
+the server's pipe open, the pump never saw EOF, and the `pgrep` assertion was
+never reached at all. Redirect the grandchild to `/dev/null`, matching what
+`play` does to pi, and the same arm takes 5.8s and says `the agent is still
+running with nothing holding it`.
+
+Both runs are red, so a suite read by its exit code would have called this
+settled. (Read that arm's second failure as an artefact of the arm: its stub
+stopper cannot exit non-zero, so 14.6's test has no failure path to take. The
+arm answers one question and fires twice.) The arm is not there to go red; it is there to name the bug, and an arm
+that fires on the wrong one is a negative control that has not been run. The
+redirection is part of the fixture and is commented as such.
+
+### 14.4 Zombies are not alive, and `kill -0` cannot tell
+
+The first stopper waited with `kill -0 -$PGID`. Every stop then sat out its full
+five-second grace period and reported `did not go on TERM; killed` about a group
+it had already stopped. The turn's top process is a child of the server and is
+not reaped until the server has drained its output, so for that window every
+dead member is still a signalable zombie. The stopper now reads process states
+instead, and the fact that it says `stopped` rather than `killed` is asserted --
+because both exit 0, so the sentence is the only evidence there is.
+
+### 14.5 Stopped is not failed
+
+The record carries `stopped`, set from INTENT at the moment the player asked,
+not inferred from the exit code -- which cannot carry it. sudo re-raises the
+signal to itself, and the same process measured from both sides gives `python
+saw returncode -15` / `shell saw 143`; a turn that died of a signal for its own
+reasons is indistinguishable from either.
+
+The report gets the sentence a turn lost to a container shutdown already gets,
+deliberately word for word: *"What it had already done to the fortress is done;
+what it had not is not."* Both are a turn cut off part-done, and the only honest
+thing to say about either is which part.
+
+There is no confirmation dialog and the save still happens. What the agent did
+is in the running game; discarding it would be reloading to undo a turn, which
+is the one thing this harness will not do.
+
+### 14.6 Intent is recorded before the signal, and taken back if it failed
+
+`stopping` and `stopped` are set before anything is sent, because the turn can
+die between there and the next await and the record is written by whoever
+notices first; a stop recorded after the process is gone is a stop nobody can
+prove happened. The cost of that order is a second case it gets wrong by
+default: a stopper that throws or exits non-zero stopped nothing, the turn very
+likely runs on and finishes by itself, and the record would then claim the
+player ended a turn the player did not end. Both flags go back. How a turn ended
+is one of two things its history can say, so this is not cosmetic.
+
+The arm: reset `stopping` alone, as the first draft did. One test fails, `a turn
+nothing managed to stop is recorded as stopped`.
+
+### 14.7 What a browser can and cannot see here
+
+Tier 3 asserts the control is ABSENT when no turn is running -- a stop button
+that is always on screen is one that is usually a lie -- and by `isVisible`,
+after 13's arm (b) showed that a hidden-but-laid-out element still measures.
+The arm is one character of intent -- `hidden = !turn` becomes `hidden = false`
+-- and it fires on that line and no other, every geometry, focus and
+persistence line in the run identical to healthy. It cannot press the button: `SMOKE_TURN` is known-red in the UI container, which
+has no fortress, so nothing in a browser has ever stopped a real turn. The
+endpoint, the stopper and the tree are proved; the click is not.

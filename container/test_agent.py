@@ -19,12 +19,14 @@ and so that a refusal is a refusal by the filesystem rather than by sudo:
 
   docker run --rm --user root cloud-fortress:local python3 /app/test_agent.py
 """
+from contextlib import suppress
 import grp
 import os
 from pathlib import Path
 import pwd
 import subprocess
 import sys
+import time
 
 fails = []
 
@@ -213,6 +215,109 @@ def main():
     check('a turn with no fortress refuses, and not for want of a key',
           result.returncode != 0 and 'no fortress is loaded' in result.stderr
           and 'did NOT run' in result.stderr, refused(result))
+
+    # --- STOPPING A TURN ACROSS THE PRIVILEGE BOUNDARY ---------------------
+    #
+    # This is the half of the stop button that the unit tests cannot see. In
+    # test_turns.py the server and the turn are ONE user, so a stopper written
+    # as a plain os.killpg passes every test there. Here they are two, and it
+    # does not: killpg checks permission per member and `dwarf` owns none of
+    # them.
+    #
+    # The tree is started with `su` rather than sudo, because sudoers permits
+    # `dwarf` exactly two programs and neither of them is a test fixture -- that
+    # narrowness is itself asserted below. What matters is reproduced either
+    # way: a process group owned by `agent`, shaped like a turn (a script that
+    # starts the agent and waits on it), in its own session the way the server
+    # spawns one. Whether a TERM at the TOP of the real tree orphans the agent
+    # is the other half, and is asserted in test_turns.py where the tree can be
+    # built for free.
+    mark = 'stop-probe-xyzzy'
+    probe = Path('/tmp/stop-probe.sh')
+    # `sh -c ... <mark>` sets $0, so the mark lands in the child's command line
+    # where `pgrep -f` can see it. `sleep 120 <mark>` is not a running process
+    # at all -- sleep rejects the argument -- and this test would then pass by
+    # having nothing left to kill.
+    #
+    # No redirection here, unlike the same fixture in test_turns.py: nothing in
+    # this file reads the probe's output or waits on its pipes, so what the
+    # grandchild inherits cannot change the answer. There it can, and does.
+    probe.write_text('#!/bin/sh\n' f'sh -c "sleep 120" {mark} &\n' 'wait\n')
+    probe.chmod(0o755)
+    os.chown(probe, agent.pw_uid, harness_gid)
+
+    def probe_pids():
+        found = subprocess.run(['pgrep', '-f', mark], capture_output=True, text=True)
+        return found.stdout.split()
+
+    # setsid: the server spawns a turn with start_new_session=True, and that is
+    # what gives it a process group of its own to be stopped by.
+    started = subprocess.Popen(['setsid', 'su', '-s', '/bin/sh', 'agent', '-c', str(probe)])
+    for _ in range(40):
+        if probe_pids():
+            break
+        time.sleep(0.1)
+    pids = probe_pids()
+    # A LIVE FIXTURE IS A PRECONDITION, not a nicety: every assertion below is
+    # about something dying, and all of them pass trivially against a tree that
+    # never started. This check is what stops the rest from being unfalsifiable.
+    check('the stop fixture is running as the agent',
+          bool(pids) and pwd.getpwuid(os.stat(f'/proc/{pids[0]}').st_uid).pw_name == 'agent',
+          f'{len(pids)} process(es)')
+    pgid = subprocess.run(['ps', '-o', 'pgid=', '-p', pids[0]],
+                          capture_output=True, text=True).stdout.strip() if pids else ''
+
+    # 1. The boundary is real -- without this the sudoers rule is pointless.
+    direct = run_as('dwarf', f'kill -TERM -{pgid}') if pgid else None
+    check('the server cannot signal the turn it spawned',
+          bool(pgid) and direct.returncode != 0 and bool(probe_pids()),
+          refused(direct) if direct else 'no pgid')
+
+    # 2. and 3. The shipped stopper, through the real sudoers rule, as the
+    # server invokes it.
+    result = run_as('dwarf', f'sudo -n -u agent /app/dfkit/stop {pgid}') if pgid else None
+    # AND IT SAYS SO, which is not decoration. The turn's top process is a child
+    # of the server and is not reaped until the server has drained its output,
+    # so for a moment after the group dies every member is still a signalable
+    # zombie. A stopper that waits on `kill -0` sees those, sits out its whole
+    # grace period, and then shoots and reports a group it had already stopped.
+    # Exit status cannot tell that apart -- both are 0 -- so the sentence is the
+    # only evidence, and it is checked.
+    check('the shipped stopper crosses the boundary',
+          bool(result) and result.returncode == 0
+          and result.stdout.strip().startswith('stopped'),
+          refused(result) if result else 'no pgid')
+    for _ in range(40):
+        if not probe_pids():
+            break
+        time.sleep(0.1)
+    check('stopping a turn kills the agent, not just the script that ran it',
+          bool(pids) and not probe_pids(),
+          f'{len(probe_pids())} left' if pids else 'the fixture never ran')
+    with suppress(Exception):
+        started.wait(timeout=10)
+    subprocess.run(['pkill', '-f', mark], capture_output=True)
+    probe.unlink(missing_ok=True)
+
+    # A pgid and nothing else. `stop` runs as `agent` with no password, so its
+    # argument is its whole attack surface, and `kill` reads -1 as "every
+    # process you own". The server passes one argv element and never a shell
+    # line, so what is checked here is VALUES -- a shell metacharacter case
+    # would only be testing this test's own quoting, which is how the first
+    # draft of this check came to pass by running `id` as dwarf.
+    rejected = {bad: subprocess.run(['su', '-s', '/bin/sh', 'dwarf', '-c',
+                                     'sudo -n -u agent /app/dfkit/stop "$1"', '--', bad],
+                                    capture_output=True, text=True).returncode
+                for bad in ('-1', '0', '1', 'all', '', '12 34', '99999999999999999999')}
+    check('the stopper refuses anything that is not a process group',
+          all(code == 2 for code in rejected.values()),
+          ', '.join(f'{k!r}->{v}' for k, v in rejected.items())[:110])
+
+    # The rule that permits it is exactly one program, and not a shell.
+    listed = run_as('dwarf', 'sudo -n -l').stdout
+    check('dwarf may run the stopper and nothing new besides',
+          '/app/dfkit/stop' in listed and 'NOPASSWD: ALL' not in listed,
+          ' '.join(listed.split())[-110:])
 
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nALL CHECKS PASSED', flush=True)
     return 1 if fails else 0

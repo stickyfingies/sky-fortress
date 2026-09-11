@@ -11,6 +11,7 @@ let rfb, timer, starting = false, autoStart = true, attempts = 0;
 // The agent pane keeps its own clock and its own idea of what is open, so that
 // nothing about it can restart the game tab's polling or stop it.
 let turnsTimer, openSession = null, latest = null, sending = false, busyLast = false;
+let stopping = false;
 
 function overlay(text, resume = null) {
   $('overlay').hidden = false;
@@ -410,9 +411,16 @@ function show(tab, focusPane = true) {
 function syncAsk() {
   const playing = latest && latest.phase === 'playing';
   const busy = latest && latest.turns > 0;
+  const turn = latest && latest.turn;
   $('send').disabled = sending || !playing || busy;
+  // The stop button exists only while there is something to stop, and it names
+  // the turn it will stop: `turn.session` is what the request is aimed at, so a
+  // click cannot land on a turn that started after the page last polled.
+  $('stop').hidden = !turn;
+  $('stop').disabled = stopping || !!(turn && turn.stopping);
   if (sending) return note('Sending…');
-  if (busy) return note('A turn is running. One at a time — they would undo each other.');
+  if (turn && turn.stopping) return note('Stopping the turn…');
+  if (busy) return note('A turn is running. Stop it, or wait — two at once would undo each other.');
   if (!playing) return note('Start the fortress on the Fortress tab first.');
   note('The agent plays the fortress. It will not narrate what happened.');
 }
@@ -420,6 +428,11 @@ function note(text) { $('ask-note').textContent = text; }
 
 function stateOf(turn) {
   if (turn.exit === null) return ['running', 'running'];
+  // STOPPED IS NOT FAILED, and it is read from the record's own flag rather
+  // than from the exit code, which cannot tell them apart: a turn killed by a
+  // signal and a turn that died of one for its own reasons land on the same
+  // number. The server records what the player asked for where they asked.
+  if (turn.stopped) return ['stopped', 'stopped'];
   if (turn.exit === 0) return ['done', 'done'];
   return ['failed', `exit ${turn.exit}`];
 }
@@ -463,7 +476,8 @@ function renderTurns(turns) {
       const info = document.createElement('p');
       info.className = 'turn-note';
       info.textContent = turn.exit === null ? 'Running…'
-        : `Finished ${when(turn.finished)} · save: ${turn.save ?? 'not attempted'}`;
+        : `${turn.stopped ? 'Stopped' : 'Finished'} ${when(turn.finished)}`
+          + ` · save: ${turn.save ?? 'not attempted'}`;
       // Two panes, and they are not the same thing. The steps are what the
       // agent did, written by pi as it goes; the log is what the turn script
       // printed, which arrives all at once at the end. The steps go on top and
@@ -587,6 +601,35 @@ $('ask').onsubmit = async event => {
   sending = false;
   await update();          // the header's turn count, and the Send button
   await refreshTurns();
+};
+// STOPPING A TURN. No confirmation: what the agent has already done to the
+// fortress is done and stays done, so there is nothing here to be sorry about
+// afterwards. The turn's own record will say it was stopped and what that
+// means, which is the honest place for it -- not a dialog guessing in advance.
+//
+// It aims at a NAMED session rather than "the running turn", so a click that
+// crosses with a turn ending gets a plain 404 about a turn that is no longer
+// running instead of stopping whatever started next.
+$('stop').onclick = async () => {
+  const turn = latest && latest.turn;
+  if (!turn) return;
+  stopping = true; syncAsk();
+  try {
+    const response = await fetch(`/api/turns/${encodeURIComponent(turn.session)}/stop`,
+                                {method: 'POST'});
+    const body = (await response.text()).trim();
+    // 404 is the crossing race and not a failure worth alarming anyone with:
+    // the turn they wanted stopped is already over.
+    if (!response.ok && response.status !== 404) {
+      throw new Error(body || 'The turn could not be stopped.');
+    }
+  } catch (error) {
+    note(error.message);
+  } finally {
+    stopping = false;
+    await update();
+    await refreshTurns();
+  }
 };
 // Ctrl/Cmd+Enter sends, because an instruction is often two lines.
 $('instruction').onkeydown = event => {

@@ -65,7 +65,14 @@
   <form id="ask">
     <label for="instruction">Tell the agent what to do</label>
     <textarea id="instruction" rows="2" maxlength="2000" placeholder="Dig a dining hall near the entrance." autocomplete="off"></textarea>
-    <div class="row"><span id="ask-note"></span><button id="send" type="submit" disabled>Send</button></div>
+    <div class="row"><span id="ask-note"></span>
+      <!-- A SEPARATE BUTTON, not Send relabelled. Send is disabled while a turn
+           runs and swapping it in place would put Stop under the cursor that
+           just clicked Send -- the second half of an impatient double-click
+           would stop the turn the first half started. Two elements cannot do
+           that to each other. -->
+      <button id="stop" type="button" hidden><span class="stop-square" aria-hidden="true"></span>Stop</button>
+      <button id="send" type="submit" disabled>Send</button></div>
   </form>
   <p id="turns-empty">No turns yet. The agent acts on the fortress; it does not narrate.</p>
   <ol id="turns"></ol>

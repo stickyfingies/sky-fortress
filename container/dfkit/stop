@@ -1,0 +1,77 @@
+#!/bin/bash
+# stop <pgid>
+#
+# Kill a running turn -- the whole of it, not the part the server can reach.
+#
+# WHY THIS EXISTS AS A SEPARATE PROGRAM, running as a DIFFERENT USER from the
+# one that calls it. The server is `dwarf`; the agent is `agent`; `play` hops
+# between them through sudo. That makes the turn a three-deep tree --
+#
+#     sudo (root, real uid dwarf)  ->  play (agent)  ->  pi (agent)
+#
+# -- and neither obvious stop works on it:
+#
+#   * TERM to the pid the server holds kills sudo and kills `play`, and bash
+#     does not forward signals to its children, so PI SURVIVES with ppid 1. The
+#     server's wait() returns, the record is written, the pin is cleared, and a
+#     second turn can then be admitted against a fortress the first agent is
+#     still playing. That is the interleaving the whole claim-and-pin structure
+#     exists to prevent, arrived at by way of the stop button.
+#   * The process group is the right target, but `dwarf` cannot signal it:
+#     the members are owned by `agent`, and killpg checks permission per member.
+#     It returns EPERM and nothing dies.
+#
+# So the group is signalled by someone who owns it. That is all this is.
+#
+# It takes a process GROUP, not a pid, and the server guarantees the group by
+# spawning the turn with start_new_session=True -- so the pgid is the outer
+# pid, and that pid cannot be recycled while the server still holds the child
+# unreaped. Whoever changes either end should change both.
+set -u
+
+PGID=${1:-}
+# A pgid and nothing else. This runs as `agent` via a NOPASSWD sudoers rule, so
+# the argument is the entire attack surface, and `kill` would happily read
+# something like "-1" as "every process you own".
+if ! [[ "$PGID" =~ ^[0-9]+$ ]] || [ "$PGID" -le 1 ]; then
+    echo "stop: not a process group: ${PGID:-<none>}" >&2
+    exit 2
+fi
+
+if ! kill -TERM -"$PGID" 2>/dev/null; then
+    # Already gone. Not an error: the turn finishing on its own a moment before
+    # the player pressed stop is a race nobody should have to see a failure for.
+    echo "stop: process group $PGID was already gone" >&2
+    exit 0
+fi
+
+# ZOMBIES ARE NOT ALIVE, and `kill -0` cannot tell the difference. The turn's
+# top process is a child of the server, and the server only reaps it after it
+# has drained the turn's output -- so for a moment after the group dies there is
+# still a signalable entry in the process table for every member of it. A plain
+# `kill -0 -$PGID` succeeds against those, so a stop that waited on it would sit
+# out its whole grace period and then report a group it had already stopped as
+# one that refused to die. Check states, not signalability.
+group_alive() {
+    local pid
+    for pid in $(pgrep -g "$PGID" 2>/dev/null); do
+        case "$(ps -o stat= -p "$pid" 2>/dev/null)" in
+            ''|Z*) continue ;;   # exited, or waiting to be reaped
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# TERM first and KILL only if it has to. pi writes its session file one JSON
+# line per step as it goes, so the transcript is already on disk either way --
+# but a turn that exits on TERM leaves DFHack's socket closed tidily, and one
+# that is shot does not.
+for _ in $(seq 50); do
+    group_alive || { echo "stopped $PGID"; exit 0; }
+    sleep 0.1
+done
+
+kill -KILL -"$PGID" 2>/dev/null
+echo "stop: $PGID did not go on TERM; killed" >&2
+exit 0

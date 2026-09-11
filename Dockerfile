@@ -43,12 +43,20 @@ RUN curl -fL --retry 3 https://github.com/DFHack/dfhack/releases/download/53.16-
 # What remains is `env_keep` rather than `--preserve-env` for the reason
 # recorded in `play`: preserving on the command line needs the SETENV tag, which
 # would let the caller put ANY variable into the agent's environment.
+#
+# THE SECOND RULE IS THE STOP BUTTON, and it needs no env_keep because `stop`
+# reads nothing from the environment. It is here for the same reason the first
+# one is: the server is `dwarf` and the turn's processes are `agent`, so the
+# server cannot signal its own turn's process group -- killpg checks permission
+# per member and returns EPERM. `stop` is the one line of privilege that lets a
+# player stop an agent, and it takes a process group id and nothing else.
 RUN groupadd --gid 1003 harness \
     && useradd --create-home --uid 1001 --groups harness dwarf \
     && useradd --create-home --uid 1002 --groups harness agent \
     && printf '%s\n' \
          'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE OPENROUTER_BASE_URL"' \
-         'dwarf ALL=(agent) NOPASSWD: /app/dfkit/play' > /etc/sudoers.d/agent \
+         'dwarf ALL=(agent) NOPASSWD: /app/dfkit/play' \
+         'dwarf ALL=(agent) NOPASSWD: /app/dfkit/stop' > /etc/sudoers.d/agent \
     && chmod 440 /etc/sudoers.d/agent \
     && visudo -cf /etc/sudoers.d/agent
 # Node and the agent runtime. Pinned exactly: pi is the thing that decides what

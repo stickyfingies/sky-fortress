@@ -135,6 +135,15 @@ try {
   await page.screenshot({path:'/tmp/fortress-agent-tab.png'});
   console.log('Agent tab note:', (await page.locator('#ask-note').textContent()).trim());
   console.log('Send enabled:', !(await page.locator('#send').isDisabled()));
+  // NO TURN, NO STOP BUTTON. A stop control that is always on screen is a
+  // control that is usually a lie, and this is the one thing about it a browser
+  // can check here: SMOKE_TURN is known-red in this container (it has no
+  // fortress), so nothing below will ever press it. `isVisible` and not a
+  // geometry check, for the reason arm (b) of the panel work found out -- a
+  // hidden-but-laid-out element still has a box.
+  const stopShown = await page.locator('#stop').isVisible();
+  console.log('Stop button visible with no turn running:', stopShown);
+  if (stopShown) bad('the stop button is offered when there is no turn to stop');
 
   // SMOKE_TURN=1 sends a real instruction through the pane. Off by default and
   // deliberately: against a deployed service this hands someone's fortress to

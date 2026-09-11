@@ -79,6 +79,19 @@ body.tab-agent #screen{visibility:hidden}
 .turn-state.running{color:#c9a869}
 .turn-state.done{color:#87a882}
 .turn-state.failed{color:#e08a6d}
+/* Stopped is its own colour because it is its own outcome: the player ended
+   the turn, which is neither a success nor a fault. Muted, not alarming. */
+.turn-state.stopped{color:#9a9486}
+
+/* THE STOP BUTTON. A red square, because that is what a stop control has looked
+   like since tape decks, and a player should not have to read a button to find
+   the one that halts something. It sits beside Send rather than replacing it --
+   see index.html for why that matters. */
+#stop{display:inline-flex;align-items:center;gap:7px;background:#3b2320;border-color:#6d3b33;color:#f0cfc6}
+#stop:hover:not(:disabled){background:#4a2b27;border-color:#8a4a40}
+#stop:disabled{opacity:.55}
+.stop-square{width:9px;height:9px;background:#e4574a;border-radius:1px}
+#stop:disabled .stop-square{background:#8d5a53}
 .turn-body{border:1px solid #2c3930;border-top:0;border-radius:0 0 5px 5px;background:#080d09}
 .turn-note{margin:0;padding:8px 12px;border-bottom:1px solid #2c3930;color:#8c9b89;font-size:12px}
 .turn-log{margin:0;padding:10px 12px;max-height:46vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,monospace;color:#c3cbbd}

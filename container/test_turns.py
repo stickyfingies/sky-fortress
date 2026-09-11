@@ -7,9 +7,10 @@ PARK_GRACE later the container saves and shuts down underneath the turn.
 
 Runs standalone: `python3 /app/test_turns.py`.
 """
-import asyncio, json, os, pathlib, shutil, sys, tempfile, unittest
+import asyncio, json, os, pathlib, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 os.environ.setdefault('PARK_GRACE', '0.05')
@@ -38,6 +39,27 @@ def a_playing_game():
     game.phase = 'playing'
     game.process = FakeProcess()
     return game
+
+
+class a_request:
+    """Just enough request for an endpoint that reads one path segment.
+
+    The stop endpoint deliberately reads nothing else -- no body, no query, and
+    no fortress identity (see stop_turn's docstring) -- so this is the whole of
+    what it touches, and a fake that grew past it would be hiding a dependency.
+    """
+    def __init__(self, match_info):
+        self.match_info = match_info
+
+
+# THE REAL STOPPER, without the sudo hop. `container/dfkit/stop` is the program
+# that ships; what is missing here is only the change of user, because the
+# server and the turn run as ONE user in this file and the privilege boundary
+# the hop exists to cross is not present. That is a genuine hole in these
+# tests -- a stopper that simply called os.killpg would pass every one of them
+# and fail in the image with EPERM -- and it is closed in test_agent.py, which
+# runs as root and can be both users. See EXECUTIVE-CORE.md.
+STOPPER = str(pathlib.Path(__file__).resolve().parent / 'dfkit' / 'stop')
 
 
 async def settle(seconds=0.4):
@@ -223,6 +245,7 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
         self.patches = [
             mock.patch.object(server, 'HARNESS', self.directory),
             mock.patch.object(server, 'PLAY', str(self.play)),
+            mock.patch.object(server, 'STOP', [STOPPER]),
             mock.patch.object(server, 'game', a_playing_game()),
             # The save is its own path with its own tests; here it must only be
             # called, and called at the right moment.
@@ -235,6 +258,9 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         for patch in self.patches:
             patch.stop()
+        # The running-turn slot is module state, and a test that left one behind
+        # would hand the next test a stop button aimed at a dead pid.
+        server.running_turn = None
         shutil.rmtree(self.directory, ignore_errors=True)
 
     @property
@@ -337,6 +363,139 @@ class TurnRunner(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(server.web.HTTPConflict) as refusal:
             await server.game.turn_started()
         self.assertEqual(refusal.exception.text, 'A turn is already running.')
+
+    async def test_stopping_a_turn_kills_the_whole_tree_not_just_the_top(self):
+        """THE ORPHAN, which is the only failure a stop button really has.
+
+        A turn is `play` (a shell script) which runs `pi` and waits. Bash does
+        not forward signals to its children, so a stop aimed at the process the
+        server holds kills the script and leaves the agent running -- and the
+        server then writes the record, clears the pin and releases the claim
+        for a turn that is still designating. The next turn is admitted against
+        a fortress the first agent is still playing, which is the interleaving
+        the claim exists to prevent.
+
+        The fake here has that shape on purpose: a parent that waits on a
+        marked grandchild. The assertion is about the GRANDCHILD.
+        """
+        mark = f'turn-probe-{os.getpid()}'
+        # `sh -c ... <mark>` sets $0, so the mark is in the child's command line
+        # and `pgrep -f` can find it. A bare `sleep 120 <mark>` is not a running
+        # process at all -- sleep rejects the argument -- and the test would
+        # then pass by having nothing to kill.
+        #
+        # >/dev/null 2>&1 IS PART OF THE FIXTURE, not tidiness. Real `play`
+        # gives pi neither of the server's pipes: stdout goes into `out=$(pi
+        # ...)` and stderr into a temp file. So when play dies the server sees
+        # EOF and CARRIES ON -- writes the record, clears the pin, admits the
+        # next turn -- while the orphan is still playing. That is the whole
+        # hazard. A grandchild left holding the server's stdout instead makes
+        # run_turn hang on the pump, which is a different bug with a different
+        # symptom, and an orphan test that trips over it never reaches the
+        # assertion it exists for.
+        self.play.write_text('#!/bin/sh\n'
+                             f'sh -c "sleep 120" {mark} >/dev/null 2>&1 &\n'
+                             'wait\n')
+        self.play.chmod(0o755)
+        alive = lambda: subprocess.run(['pgrep', '-f', mark],
+                                       capture_output=True).returncode == 0
+
+        await server.game.turn_started()
+        turn = asyncio.create_task(server.run_turn(self.key, 't-stop', 'dig'))
+        for _ in range(100):                      # until the grandchild exists
+            if alive():
+                break
+            await asyncio.sleep(0.05)
+        self.assertTrue(alive(), 'the fixture never started its grandchild')
+
+        request = a_request(match_info={'session': 't-stop'})
+        await server.stop_turn(request)
+        await asyncio.wait_for(turn, timeout=30)
+
+        # The whole point. `pgrep` and not the exit code: a turn whose top-level
+        # process died reports an exit either way, which is exactly how the
+        # broken version looks correct.
+        for _ in range(40):
+            if not alive():
+                break
+            await asyncio.sleep(0.05)
+        self.assertFalse(alive(), 'the agent is still running with nothing holding it')
+
+        record = self.record('t-stop')
+        self.assertTrue(record['stopped'], 'the record does not say it was stopped')
+        self.assertIn('Stopped by you', record['report'])
+        self.assertIsNotNone(record['exit'])
+        self.assertEqual(server.running_turn, None, 'the slot outlived the turn')
+        self.assertEqual(server.game.turns, 0, 'the fortress was not released')
+
+    async def test_stopping_a_turn_that_is_not_running_is_a_404_not_a_kill(self):
+        """The crossing race: the turn ended between the last poll and the click.
+
+        Nothing is wrong, so nothing may be signalled -- least of all a pid the
+        kernel has since handed to someone else.
+        """
+        await server.game.turn_started()
+        await server.run_turn(self.key, 't-done', 'dig')
+        with self.assertRaises(web.HTTPNotFound):
+            await server.stop_turn(a_request(match_info={'session': 't-done'}))
+
+    async def test_a_stop_aimed_at_another_turn_does_not_stop_this_one(self):
+        """The name in the request is the turn that gets stopped, or none is.
+
+        A stop that means "whatever is running" stops the turn that started
+        after the one the player was looking at.
+        """
+        mark = f'turn-probe-other-{os.getpid()}'
+        self.play.write_text('#!/bin/sh\n'
+                             f'sh -c "sleep 120" {mark} >/dev/null 2>&1 &\n'
+                             'wait\n')
+        self.play.chmod(0o755)
+        alive = lambda: subprocess.run(['pgrep', '-f', mark],
+                                       capture_output=True).returncode == 0
+        await server.game.turn_started()
+        turn = asyncio.create_task(server.run_turn(self.key, 't-mine', 'dig'))
+        for _ in range(100):
+            if alive():
+                break
+            await asyncio.sleep(0.05)
+        self.assertTrue(alive())
+        with self.assertRaises(web.HTTPNotFound):
+            await server.stop_turn(a_request(match_info={'session': 't-theirs'}))
+        self.assertTrue(alive(), 'a stop aimed elsewhere killed this turn')
+        await server.stop_turn(a_request(match_info={'session': 't-mine'}))
+        await asyncio.wait_for(turn, timeout=30)
+
+    async def test_a_stop_that_failed_is_not_written_down_as_a_stop(self):
+        """A stopper that could not stop must not leave `Stopped by you` behind.
+
+        The flags are set BEFORE the signal, for the crossing race -- the turn
+        ending on its own a moment after a click the player really did make.
+        But a stopper that exits non-zero is the opposite case: nothing was
+        stopped, the turn very likely runs on and finishes by itself, and the
+        record it writes would claim the player ended a turn the player did not
+        end. Stopping is one of two things a turn's history can say about how it
+        ended, so getting it wrong is not cosmetic.
+        """
+        self.play.write_text('#!/bin/sh\nsleep 1\necho went on without you\n')
+        self.play.chmod(0o755)
+        await server.game.turn_started()
+        turn = asyncio.create_task(server.run_turn(self.key, 't-nostop', 'dig'))
+        for _ in range(100):
+            if server.running_turn:
+                break
+            await asyncio.sleep(0.05)
+        self.assertIsNotNone(server.running_turn, 'the turn never started')
+
+        with mock.patch.object(server, 'STOP', ['/bin/false']):
+            with self.assertRaises(web.HTTPInternalServerError):
+                await server.stop_turn(a_request(match_info={'session': 't-nostop'}))
+
+        await asyncio.wait_for(turn, timeout=30)
+        record = self.record('t-nostop')
+        self.assertFalse(record.get('stopped'),
+                         'a turn nothing managed to stop is recorded as stopped')
+        self.assertNotIn('Stopped by you', record['report'])
+        self.assertIn('went on without you', record['report'])
 
     async def test_a_turn_the_container_died_under_is_marked_lost(self):
         self.turns.mkdir(parents=True)
@@ -460,6 +619,7 @@ class TurnEndpoints(unittest.IsolatedAsyncioTestCase):
         self.patches = [
             mock.patch.object(server, 'HARNESS', self.directory),
             mock.patch.object(server, 'PLAY', str(self.play)),
+            mock.patch.object(server, 'STOP', [STOPPER]),
             mock.patch.object(server, 'game', a_playing_game()),
             mock.patch.object(server.dfhack, 'probe', self.probe),
             mock.patch.object(server, 'save_after_turn', mock.AsyncMock(return_value='skipped')),
