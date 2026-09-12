@@ -14,7 +14,7 @@ the game does not show is not a designation.
 
   docker exec --user agent <box> sh -c 'umask 002; exec python3 /app/test_agent_verbs.py'
 """
-import os, pwd, re, subprocess, sys
+import os, pwd, re, shlex, subprocess, sys
 from pathlib import Path
 
 DFK = '/usr/local/bin/dfk'
@@ -241,6 +241,124 @@ end''')
               f'rc={code}: {text.strip()[:120]}')
 
 
+def tick():
+    return int(re.sub(r'\D', '', dfk('raw', 'dfkit/tick')[1]) or -1)
+
+
+def suggested(text):
+    """The `dfk raw lua ...` a stuck verdict offers, as argv. The test runs
+    exactly what the verb printed: a suggestion that does not clear the rung it
+    names should fail here, not in a turn."""
+    found = re.search(r'^\s*(dfk raw lua .+)$', text, re.M)
+    return shlex.split(found.group(1))[1:] if found else None
+
+
+def wait_for_a_building(ax, ay, az):
+    """`dfk wait building`, one rung at a time, on the fixture's own stuck depot.
+
+    A rung that waiting cannot change must be answered BEFORE the clock moves --
+    the tick is the witness -- and a building that gets built must be built on
+    the MAP, not only in the verdict."""
+    for args in (('wait',), ('wait', 'building', '1,2'), ('wait', 'road', '1,2,3'),
+                 ('wait', 'building', '1,2,3', '--days'),
+                 ('wait', 'building', '1,2,3', '--days', '0')):
+        code, text = dfk(*args)
+        check(f'`dfk {" ".join(args)}` is refused with usage', code == 2 and 'usage' in text,
+              f'rc={code}: {text.strip()[:100]}')
+    code, text = dfk('wait', 'building', '99999,1,1')
+    check('dfk wait off the map says so', code == 1 and 'off the map' in text,
+          f'rc={code}: {text.strip()[:100]}')
+
+    found = re.search(r'DEPOT (\d+) (\d+) (\d+) (\d+) SM (\w+)', lua(
+        'local bp = require("plugins.buildingplan") '
+        'for _, b in ipairs(df.global.world.buildings.all) do '
+        '  local j = #b.jobs > 0 and b.jobs[0] '
+        '  if b:getType() == df.building_type.TradeDepot and not b.flags.exists and j '
+        '     and j.flags.suspend and not bp.isPlannedBuilding(b) and not dfhack.job.getWorker(j) then '
+        '    print(("DEPOT %d %d %d %d SM %s"):format(b.id, b.centerx, b.centery, b.z, '
+        '          tostring(require("plugins.suspendmanager").isEnabled()))) break '
+        '  end '
+        'end'))
+    check('the fixture has a trade depot suspended, unplanned and unmanaged',
+          bool(found) and found.group(5) == 'false', str(found and found.groups()))
+    if not found or found.group(5) != 'false':
+        return
+    bld = int(found.group(1))
+    depot = ','.join(found.group(2, 3, 4))
+
+    # 1. Suspended, and nothing will ever unsuspend it.
+    before = tick()
+    code, text = dfk('wait', 'building', depot)
+    check('dfk wait on a suspended depot says nothing will unsuspend it',
+          code == 5 and 'nothing running will ever unsuspend it' in text,
+          f'rc={code}: {text.strip()[:160]}')
+    check('and answers without moving the clock', tick() == before, f'tick {before} -> {tick()}')
+    fix = suggested(text)
+    if fix:
+        dfk(*fix)
+    check('and the command it offers unsuspends it',
+          lua(f'print(df.building.find({bld}).jobs[0].flags.suspend)') == 'false', str(fix))
+
+    # 2. Nobody has the labour. Taken from every citizen, to be given back only
+    #    through what the verb offers.
+    lua('for _, u in ipairs(reqscript("dfkit/util").citizens()) do '
+        'u.status.labors.CARPENTER = false end')
+    before = tick()
+    code, text = dfk('wait', 'building', depot)
+    check('dfk wait on a wooden depot with no carpenter says so',
+          code == 5 and 'no adult has it' in text, f'rc={code}: {text.strip()[:160]}')
+    check('and answers without moving the clock', tick() == before, f'tick {before} -> {tick()}')
+    fix = suggested(text)
+    if fix:
+        dfk(*fix)
+    check('and the command it offers gives Carpentry back',
+          fix is not None and lua(f'print(df.unit.find({fix[-1].split("(")[1].split(")")[0]})'
+                                  '.status.labors.CARPENTER)') == 'true', str(fix))
+
+    # 3. Built. The fixture's one adult is on Make Barrel, and with it holds no
+    #    depot for four days (JOURNAL 67) -- that is the verb reporting NOT
+    #    BUILT honestly, not what this checks. So the job is set aside first.
+    lua('for _, u in ipairs(reqscript("dfkit/util").citizens()) do '
+        '  local j = u.job.current_job '
+        '  if dfhack.units.isAdult(u) and j then j.flags.suspend = true dfhack.job.removeWorker(j, 0) end '
+        'end')
+    before = tick()
+    code, text = dfk('wait', 'building', depot, '--days', '4')
+    moved = tick() - before
+    check('dfk wait lets time run until the depot is built',
+          code == 0 and 'BUILT' in text, f'rc={code}: {text.strip()[:160]}')
+    shown = lua(f'local b = df.building.find({bld}) '
+                'print(tostring(b.flags.exists) .. " " .. b:getBuildStage() .. "/" .. b:getMaxBuildStage())')
+    check('and the map shows it built', re.match(r'true (\d+)/\1$', shown) is not None, shown)
+    check('and it stopped when it was built, not at the end of the days allowed',
+          0 < moved < 4 * 1200, f'{moved} ticks')
+    check('and, with nobody watching, it left the fortress paused',
+          lua('print(df.global.pause_state)') == 'true')
+
+    # 4. Planned. buildingplan holds every building it is still collecting for
+    #    suspended, so "nothing will unsuspend it" would be false of all of them.
+    code, corner = dfk('findspot', '3', '3', 'surface')
+    spot = re.match(r'(\d+),(\d+),(\d+)', corner.strip())
+    check('the fixture has room for a forge on the surface', bool(spot), corner.strip()[:100])
+    if not spot:
+        return
+    x, y, z = (int(v) for v in spot.groups())
+    code, text = dfk('wait', 'building', f'{x},{y},{z}')
+    check('dfk wait on an empty tile says nothing is being built there',
+          code == 1 and 'Nothing is being built' in text, f'rc={code}: {text.strip()[:100]}')
+    dfk('build', 'smith', f'{x + 1},{y + 1},{z}')
+    planned = lua(f'print(require("plugins.buildingplan").isPlannedBuilding('
+                  f'dfhack.buildings.findAtTile({x + 1},{y + 1},{z})))')
+    # Planned for want of building material, not of the anvil: the fixture's
+    # one iron anvil attaches at once, and its logs went into the depot above.
+    check('a forge with no free building material is a planned building', planned == 'true', planned)
+    code, text = dfk('wait', 'building', f'{x + 1},{y + 1},{z}', '--days', '1')
+    check('dfk wait on it says buildingplan is holding it, and waits the day out',
+          code == 6 and 'buildingplan holds it' in text
+          and 'nothing running will ever unsuspend it' not in text,
+          f'rc={code}: {text.strip()[:200]}')
+
+
 def main():
     me = pwd.getpwuid(os.getuid()).pw_name
     if me != 'agent':
@@ -257,6 +375,10 @@ def main():
     if not found:
         return 1
     ax, ay, az = (int(v) for v in found.groups())
+
+    # First, while nothing below has queued work that competes for the one
+    # adult's time: dig home would hand them a hall to mine instead.
+    wait_for_a_building(ax, ay, az)
 
     # dig home: one stair on the surface, then a 7x4 hall on the level below.
     code, text = dfk('dig', 'home')

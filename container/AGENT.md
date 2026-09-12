@@ -102,6 +102,8 @@ about `dfk`, not about the game.
     dfk materials   what you have to build WITH (a building whose material is
                     missing is queued and then never built)
     dfk pending     buildings queued and waiting on materials
+    dfk wait building x,y,z   let time run until that building is built, or
+                    until it is plain it will not be -- and why, and what to run
     dfk run 5       let 5 days pass, then report what happened
 
 Full list `dfk help`.

@@ -180,9 +180,9 @@ except Exception: pass
 }
 
 # The two halves of driving time, so that every place that starts or stops
-# doing it is the same code. Both write `driving`, which is cmd_run's local:
-# bash scopes dynamically, and one flag read in four places beats four copies
-# of the condition.
+# doing it is the same code. Both write `driving`, which is the calling verb's
+# local (see advance_clock): bash scopes dynamically, and one flag read in four
+# places beats four copies of the condition.
 # DF freezes while any menu, sheet or alert is on top, so a run launched from
 # inside a GUI never ticks even with pause_state false -- and a screen verb that
 # starts inside somebody else's half-open menu presses its first control in the
@@ -211,16 +211,22 @@ give_the_clock_back() {   # leave the speed as a player would want to find it
     driving=0
 }
 
-cmd_run() {   # advance N game days
-    local days="${1:-1}"
-    case "$days" in ''|*[!0-9]*) echo "usage: dfk run <days>" >&2; return 2;; esac
-    # Redundant since the dispatcher gate, and kept for depth.
-    require_site || return 1
-    local start target now waited prev owner driving stalled request_id request_live pause
-    start=$(run_lua dfkit/tick) || return 1
-    [ "$start" = "-1" ] && { echo "ERROR: no fortress loaded" >&2; return 1; }
+# advance_clock <days> [sample] -- THE ONE LOOP THAT MOVES TIME, for `dfk run`
+# and `dfk wait` both, so the clock's ownership rules live in one place.
+#
+# It writes locals it does NOT declare, and must not: the caller declares
+#   start (read)  now owner driving request_id request_live feed feed_start
+# and reads them once this returns. A `local driving` in here would leave the
+# caller's copy at 0 and the verb's end-of-run pause would never happen -- a
+# fortress left running with nobody watching.
+#
+# `sample`, when given, is a function called after each tick is read. Non-zero
+# ends the advance early, and the clock is handed back exactly as when the
+# target is reached.
+advance_clock() {
+    local days=$1 sample=${2:-} target waited prev stalled pause
     target=$(( start + days * TICKS_PER_DAY ))
-    # THIS VERB HAS TWO REGIMES, and which one it is in is not its decision.
+    # THIS LOOP HAS TWO REGIMES, and which one it is in is not its decision.
     #
     # Alone, it drives time: close the menus, fast-forward, unpause, insist, and
     # pause again at the end. With a person watching, every one of those is an
@@ -237,7 +243,7 @@ cmd_run() {   # advance N game days
     # EXIT also covers the turn being stopped. The id prevents this cleanup
     # from erasing a newer request which happened to replace this process.
     #
-    # Expanded NOW, into the trap's own text. EXIT fires after cmd_run has
+    # Expanded NOW, into the trap's own text. EXIT fires after the verb has
     # returned, and `request_id` is a local: a trap that named the variable
     # printed "request_id: unbound variable" at the end of every run, and when
     # a run gave up early -- a tick it could not read, a post that failed --
@@ -249,7 +255,7 @@ cmd_run() {   # advance N game days
     fi
     # Do NOT truncate the feed: other readers (the narrator) track offsets into
     # it. Remember where we started instead.
-    local feed; feed=$(fortpath state/jobfeed.txt) || return 1
+    feed=$(fortpath state/jobfeed.txt) || return 1
     touch "$feed" 2>/dev/null
     chmod 666 "$feed" 2>/dev/null || true
     feed_start=$(wc -l < "$feed" 2>/dev/null || echo 0)
@@ -271,6 +277,8 @@ cmd_run() {   # advance N game days
         sleep 0.3; waited=$(( waited + 1 ))
         now=$(run_lua dfkit/tick) || return 1
         [ "$now" -ge "$target" ] && break
+        # The caller's own question, asked of this same moment.
+        if [ -n "$sample" ] && ! "$sample"; then break; fi
         # A player can open the tab in the middle of a run, and a player can
         # close it. Re-ask every three seconds rather than deciding once at the
         # top: the regime is a property of the moment, not of the invocation.
@@ -329,6 +337,34 @@ cmd_run() {   # advance N game days
     now=$(run_lua dfkit/tick)
     [ "$request_live" = 1 ] && time_request_drop "$request_id"
     request_live=0
+}
+
+# What the jobwatch samples saw dwarves start and finish since advance_clock
+# began. Reads the caller's `feed` and `feed_start`.
+print_feed() {
+    local n_now n
+    n_now=$(wc -l < "$feed" 2>/dev/null || echo 0)
+    if [ "$n_now" -gt "${feed_start:-0}" ]; then
+        tail -n +$(( ${feed_start:-0} + 1 )) "$feed" \
+          | awk -F'\t' '{ printf "  [%s] %s -- %s\n", $1, $2, $3 }' \
+          | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; } | head -60
+        n=$(( n_now - ${feed_start:-0} ))
+        [ "$n" -gt 60 ] && echo "  ... and $(( n - 60 )) more"
+    else
+        echo "  (nobody started anything new)"
+    fi
+}
+
+cmd_run() {   # advance N game days
+    local days="${1:-1}"
+    case "$days" in ''|*[!0-9]*) echo "usage: dfk run <days>" >&2; return 2;; esac
+    # Redundant since the dispatcher gate, and kept for depth.
+    require_site || return 1
+    # Written by advance_clock, which deliberately does not declare them.
+    local start now owner driving request_id request_live feed feed_start
+    start=$(run_lua dfkit/tick) || return 1
+    [ "$start" = "-1" ] && { echo "ERROR: no fortress loaded" >&2; return 1; }
+    advance_clock "$days" || return $?
     # Report the time that PASSED, not the time that was asked for. These come
     # apart: a run has returned "Advanced 1 day(s)" having moved a single tick,
     # because the unpause did not take. The old message was computed from $days
@@ -372,19 +408,117 @@ cmd_run() {   # advance N game days
     fi
     echo
     echo "WHAT YOUR DWARVES DID:"
-    n_now=$(wc -l < "$feed" 2>/dev/null || echo 0)
-    if [ "$n_now" -gt "${feed_start:-0}" ]; then
-        tail -n +$(( ${feed_start:-0} + 1 )) "$feed" \
-          | awk -F'\t' '{ printf "  [%s] %s -- %s\n", $1, $2, $3 }' \
-          | { iconv -f CP437 -t UTF-8 2>/dev/null || cat; } | head -60
-        n=$(( n_now - ${feed_start:-0} ))
-        [ "$n" -gt 60 ] && echo "  ... and $(( n - 60 )) more"
-    else
-        echo "  (nobody started anything new)"
-    fi
+    print_feed
     echo
     echo "WHAT HAPPENED:"
     run_lua dfkit/events
+}
+
+# `dfk wait building x,y,z [--days n]` -- let time run until one building is
+# finished, or until there is a reason on the map that it never will be, and
+# say which.
+#
+# `dfk run` answers "what happened in N days". This answers "did the thing I
+# ordered happen, and if not, why not" -- which the agent otherwise answers by
+# guessing from idle dwarves, the inference CLAUDE.md forbids. It fixes nothing:
+# a reason comes back as a reading plus the command that would address it,
+# because every remedy spends something the player may want spent elsewhere.
+#
+# The reading is dfkit/waitcheck's, taken once BEFORE the clock is touched --
+# a building already built or already stuck needs no fast-forward, no unpause
+# and no menu closed to say so -- and then at every sample.
+#
+#   0 built   5 stuck: waiting will not change it   6 not built in the days
+#   allowed   4 no time passed: the player holds the clock   1 error   2 usage
+WAIT_OUT=''; WAIT_STATE=''; WAIT_SEEN=''; WAIT_BLD=''; WAIT_SINCE=''
+wait_read() {  # wait_read <waitcheck args...>
+    WAIT_OUT=$(run_lua dfkit/waitcheck "$@") || return 1
+    WAIT_STATE=$(printf '%s\n' "$WAIT_OUT" | sed -n 's/^STATE \([A-Z]*\).*/\1/p' | head -1)
+    [ -n "$WAIT_STATE" ] || {
+        echo "ERROR: dfkit/waitcheck gave no verdict:" >&2
+        printf '%s\n' "$WAIT_OUT" >&2
+        return 1
+    }
+    # Everyone seen holding the job, so that a cancellation can be tied to THIS
+    # job by who cancelled it -- not by where, since a report's position is
+    # where the dwarf stood (/opt/JOURNAL.md 67).
+    local uid
+    for uid in $(printf '%s\n' "$WAIT_OUT" | sed -n 's/^WORKER \([0-9]*\).*/\1/p'); do
+        case ",$WAIT_SEEN," in *",$uid,"*) ;; *) WAIT_SEEN=${WAIT_SEEN:+$WAIT_SEEN,}$uid ;; esac
+    done
+}
+wait_waitable() { case "$WAIT_STATE" in WORKING|QUEUED|PLANNED|RELEASING) return 0 ;; esac; return 1; }
+wait_sample() {   # advance_clock's per-sample question: 0 means keep waiting
+    wait_read id "$WAIT_BLD" "$WAIT_SINCE" "${WAIT_SEEN:-none}" || return 1
+    wait_waitable
+}
+wait_say() { printf '%s\n' "$WAIT_OUT" | sed -n 's/^SAY //p'; }
+
+cmd_wait() {
+    local usage="usage: dfk wait building x,y,z [--days n]   (n defaults to 5)"
+    local what="${1:-}" days=5 coords=()
+    shift || true
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --days) days=${2:-}; shift; [ $# -gt 0 ] && shift ;;
+            *)      coords+=("$1"); shift ;;
+        esac
+    done
+    case "$days" in ''|*[!0-9]*|0) echo "$usage" >&2; return 2 ;; esac
+    if [ "$what" != building ] || ! read_coords ${coords[@]+"${coords[@]}"} \
+       || [ "${#NUMS[@]}" -ne 3 ]; then
+        echo "$usage" >&2
+        return 2
+    fi
+    require_site || return 1
+    # Written by advance_clock, which deliberately does not declare them.
+    local start now owner driving request_id request_live feed feed_start
+    WAIT_SEEN=''
+    start=$(run_lua dfkit/tick) || return 1
+    wait_read building "${NUMS[@]}" || return 1
+    WAIT_BLD=$(printf '%s\n' "$WAIT_OUT" | sed -n 's/^BUILDING \([0-9]*\)$/\1/p')
+    WAIT_SINCE=$(printf '%s\n' "$WAIT_OUT" | sed -n 's/^REPORTS \(-\{0,1\}[0-9]*\)$/\1/p')
+    case "$WAIT_STATE" in
+        NONE) wait_say >&2; return 1 ;;
+        DONE) wait_say; echo "Nothing to wait for."; return 0 ;;
+    esac
+    if ! wait_waitable; then
+        wait_say
+        echo "No time was run: waiting would not change this."
+        return 5
+    fi
+
+    advance_clock "$days" wait_sample || return $?
+    wait_read id "$WAIT_BLD" "$WAIT_SINCE" "${WAIT_SEEN:-none}" || return 1
+
+    local moved=$(( now - start )) rc
+    local span="$(( moved / TICKS_PER_DAY )) day(s) [tick $start -> $now]"
+    if [ "$WAIT_STATE" = DONE ]; then
+        rc=0; echo "BUILT, after $span."
+    elif [ "$moved" -le 2 ] && [ "$owner" = player ]; then
+        # Returns before the feed and the events, as cmd_run does: no time
+        # passed, and reading the events would spend their cursor on nothing.
+        echo "NO TIME PASSED, AND THAT WAS NOT THE AGENT'S CALL [tick $start -> $now]." >&2
+        echo "A player is connected, so the clock is theirs, and nothing here will start it." >&2
+        wait_say >&2
+        return 4
+    elif [ "$moved" -le 2 ]; then
+        echo "TIME DID NOT PASS [tick $start -> $now]." >&2
+        wait_say >&2
+        return 1
+    elif wait_waitable; then
+        rc=6; echo "NOT BUILT after $span, the $days day(s) allowed."
+    else
+        rc=5; echo "STOPPED WAITING after $span: waiting longer would not change this."
+    fi
+    wait_say
+    echo
+    echo "WHAT YOUR DWARVES DID:"
+    print_feed
+    echo
+    echo "WHAT HAPPENED:"
+    run_lua dfkit/events
+    return "$rc"
 }
 
 anchor() {  # echoes "x y z" of the fortress anchor
@@ -846,7 +980,9 @@ cmd_build() {
     # written here: this used to regenerate it on every call, into a directory
     # the game owns and the agent cannot write, so every build in every turn
     # refused.
-    run_lua quickfort run "dfkit_build_$what.csv" -c "$pos" | explain_build
+    local placed
+    placed=$(run_lua quickfort run "dfkit_build_$what.csv" -c "$pos" | explain_build)
+    printf '%s\n' "$placed"
 
     # buildings need materials; a missing one shows up as a silent suspended job
     local logs
@@ -856,8 +992,12 @@ cmd_build() {
         echo "     Nobody will build it until there is wood. Trees are sparse here;"
         echo "     you may need to fell some first."
     fi
-    echo "  Dwarves build on their own schedule - use \`dfk run\` to let them work,"
-    echo "  then \`dfk events\` to see if it was cancelled for want of materials."
+    # Only when something was queued: pointing at a wait for a building that
+    # was never placed is an instrument recommending nothing.
+    if printf '%s' "$placed" | grep -q '[1-9][0-9]* building(s) queued'; then
+        echo "  Dwarves build on their own schedule - \`dfk wait building $pos\` lets them"
+        echo "  work until it is built, or says what is stopping it."
+    fi
 }
 
 explain_build() {
@@ -1137,6 +1277,7 @@ case "${1:-help}" in
     dwarves)  shift; run_lua dfkit/dwarves ;;
     events)   shift; run_lua dfkit/events "$@" ;;
     run)      shift; cmd_run "$@" ;;
+    wait)     shift; cmd_wait "$@" ;;
     screen)   shift; cmd_screen "$@" ;;
     pause)    shift; run_lua dfkit/pause ;;
     top)      shift; with_screen "backing out to the map" run_lua dfkit/toplevel ;;
@@ -1177,6 +1318,12 @@ dfk - control the fortress.
   dfk delta [who]     the same feed, on a cursor of its own, for a consumer
                       that must not eat `dfk events`'s news
   dfk run <days>      let the world run for N days, then report what happened
+  dfk wait building x,y,z [--days n]
+                      let the world run until the building there is BUILT, or
+                      until something is found that waiting will not fix, and
+                      say what and the command that would. Exits 0 built,
+                      5 stuck, 6 not built in n days (default 5), 4 the player
+                      holds the clock
   dfk pause           freeze time
   dfk unpause         let time run
   dfk where           the fortress anchor point
