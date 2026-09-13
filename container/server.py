@@ -524,7 +524,7 @@ class Game:
                 self.phase = 'crashed'
                 detail = ''
                 try:
-                    name = await diagnostics.report_crash(code)
+                    name = await diagnostics.report_crash(code, sibling_state())
                     detail = f' Diagnostics were stored as {name}.'
                 except Exception as error:
                     print(f'Could not upload crash diagnostics: {error}', flush=True)
@@ -1425,6 +1425,63 @@ def place_api_key():
     return True
 
 
+# THE HELPER PROCESSES, by name, so that a crash report can say what became of
+# them. They were a local list inside launch(), which is fine for shutting them
+# down and useless for the question that actually gets asked.
+#
+# DF exits with code 1 and NOTHING in any of its own logs when its X server goes
+# away: Xlib's default IO error handler calls exit(1) before DF can write a word.
+# The first production crash report was exactly that, and it could not be
+# answered from what it collected, because the cause was a sibling's death and
+# the report only ever held DF's four files. An exit code against a name here is
+# the datum that would have answered it on its own.
+SIBLINGS = {}
+
+
+async def start_sibling(name, *argv):
+    """Start a helper with its output kept somewhere a crash report can read it.
+
+    Xvfb and x11vnc were spawned with no stdout or stderr argument at all, which
+    means they inherited THIS process's -- a pipe to the runtime, not a file.
+    Whatever Xvfb said on its way out went into that pipe and nothing can tail a
+    pipe after the fact, so the one message that would have named the fault was
+    thrown away by default.
+
+    Failing to open the log is NOT a reason to refuse to boot. Fall back to
+    inheriting, exactly as before, and let the crash report say the log is
+    missing -- a container that will not start is a worse outcome than a
+    container whose diagnostics are as thin as they were last week.
+    """
+    sink = None
+    path = diagnostics.sibling_log(name)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sink = path.open('wb')
+    except OSError as error:
+        print(f'Could not open {path} for {name}, so its output stays uncollected: {error}',
+              flush=True)
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *argv, stdout=sink, stderr=asyncio.subprocess.STDOUT if sink else None)
+    finally:
+        if sink:
+            sink.close()  # the child holds its own dup; this end is done with it
+    SIBLINGS[name] = process
+    return process
+
+
+def sibling_state():
+    """What became of each helper, at the moment DF died.
+
+    `returncode` is None while a child is alive and asyncio fills it in as soon
+    as the process is reaped, so -9 against xvfb is a kill (the OOM killer, or
+    something else with a signal), a positive number is a crash of its own, and
+    None means the display was never the problem.
+    """
+    return {name: {'pid': process.pid, 'exit': process.returncode}
+            for name, process in SIBLINGS.items()}
+
+
 async def launch(app):
     # Both principals write under the harness directory, which is setgid to the
     # group they share. setgid fixes the GROUP and not the MODE, so without this
@@ -1432,7 +1489,7 @@ async def launch(app):
     os.umask(0o002)
     place_api_key()
     children = []
-    children.append(await asyncio.create_subprocess_exec('Xvfb', ':99', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'))
+    children.append(await start_sibling('xvfb', 'Xvfb', ':99', '-screen', '0', '1280x800x24', '-nolisten', 'tcp'))
     for _ in range(100):
         if Path('/tmp/.X11-unix/X99').exists():
             break
@@ -1446,8 +1503,8 @@ async def launch(app):
     # 20ms+20ms hold before an update is sent. Together: 263ms -> 86ms.
     # -noxdamage stays: it is not what was costing the time, and SDL under Xvfb
     # cannot be trusted to report damage reliably.
-    children.append(await asyncio.create_subprocess_exec(
-        'x11vnc', '-display', ':99', '-localhost', '-rfbport', '5900',
+    children.append(await start_sibling(
+        'x11vnc', 'x11vnc', '-display', ':99', '-localhost', '-rfbport', '5900',
         '-forever', '-shared', '-nopw', '-xkb', '-noxdamage', '-quiet',
         '-nonap', '-threads', '-defer', '5', '-wait', '5'))
     restore_task = asyncio.create_task(restore_game())

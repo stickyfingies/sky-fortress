@@ -83,7 +83,7 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(server.diagnostics, 'report_crash',
                                mock.AsyncMock(return_value='crash.json')) as upload:
             await game.watch()
-        upload.assert_awaited_once_with(139)
+        upload.assert_awaited_once_with(139, {})
         self.assertEqual(game.phase, 'crashed')
         self.assertIn('crash.json', game.error)
 
@@ -95,6 +95,53 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
             await game.watch()
         self.assertEqual(game.phase, 'crashed')
         self.assertIn('could not be uploaded', game.error)
+
+    async def test_a_crash_reports_what_became_of_the_siblings(self):
+        """The datum the first production crash report did not have.
+
+        DF exits 1 with nothing in any of its own logs when its X server dies,
+        so "what happened to Xvfb" IS the question, and only Xvfb's own exit
+        code answers it.
+        """
+        game = a_playing_game()
+        game.process = FakeProcess(1)
+        dead_display = mock.Mock(pid=42, returncode=-9)
+        with (mock.patch.dict(server.SIBLINGS, {'xvfb': dead_display}, clear=True),
+              mock.patch.object(server.diagnostics, 'report_crash',
+                                mock.AsyncMock(return_value='crash.json')) as upload):
+            await game.watch()
+        upload.assert_awaited_once_with(1, {'xvfb': {'pid': 42, 'exit': -9}})
+
+    async def test_the_crash_document_carries_the_evidence_df_cannot(self):
+        """Everything above mocks report_crash out ENTIRELY.
+
+        That is right for watch()'s bookkeeping and wrong for the document: a
+        field nothing asserts on is a field that can stop being collected
+        without a single test going red. This one stubs only the upload and
+        reads what would have been stored.
+        """
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        (directory / 'xvfb.log').write_text('x' * 40000)
+        stored = {}
+
+        async def capture(kind, document):
+            stored.update(document)
+            return 'crash.json'
+
+        with (mock.patch.dict(os.environ, {'DFK_HARNESS': str(directory)}),
+              mock.patch.object(server.diagnostics, 'put', capture)):
+            await server.diagnostics.report_crash(1, {'xvfb': {'pid': 42, 'exit': -9}})
+        self.assertEqual(stored['exitCode'], 1)
+        self.assertEqual(stored['siblings'], {'xvfb': {'pid': 42, 'exit': -9}})
+        # Whether the X socket was there, and whether the kernel OOM-killed
+        # anything -- neither is knowable from a single file DF writes.
+        self.assertIn('present', stored['display'])
+        self.assertIn('oom_kill', stored['memory'])
+        # Collected, and capped smaller than DF's own logs.
+        self.assertEqual(stored['harnessLogs']['xvfb']['size'], 40000)
+        self.assertEqual(len(stored['harnessLogs']['xvfb']['tail']),
+                         server.diagnostics.SIBLING_TAIL)
 
     async def test_last_viewer_leaving_parks(self):
         """The existing behaviour, restated so the rest has a baseline."""
