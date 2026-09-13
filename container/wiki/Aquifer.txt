@@ -1,0 +1,139 @@
+# Aquifer
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+An aquifer is a subterranean layer of soil or stone that holds groundwater. Once exposed it will start leaking water, which can lead to a lot of Fun flooding if left unmanaged. Each embark tile within the embark rectangle might contain an aquifer.
+
+## Leaking
+
+Aquifer tiles produce water in any neighboring open tiles – north, south, east, west, and below. The amount of water an aquifer produces depends on what type it is. Heavy aquifers are faster to produce water and much harder to manage compared to light aquifers. Aquifers cannot be drained; the groundwater is limitless, with even a single isolated tile leaking water forever. However, smoothed, mined, carved staircase, or channeled aquifer tiles no longer produce water. Aquifers located in ocean biomes will produce salty water; aquifers in other biomes will produce freshwater.
+
+## Identifying
+
+If you are digging an up/down staircase in the downward direction and you hit an aquifer, the aquifer tile will be revealed as damp soil or stone and the dig designation cancelled for that tile, though the cancellation can be disabled in Standing orders . If you are mining horizontally, you will similarly be warned of "damp stone" before breaching the aquifer. If there is no water next to or above these tiles, these are aquifer tiles. If you are digging an up/down staircase in the upward direction, or a ramp, and you hit an aquifer from below, the aquifer tile will immediately start producing water in the stairwell.
+
+## Types of aquifers
+
+Embark screen: Area with a varied aquifer.
+
+The type of aquifers contained within the embark location can be reviewed in the embark screen, and each tile in the embark rectangle (default 4×4) may contain an aquifer independently of the others. In addition to heavy or light aquifer, Dwarf Fortress can also display "Varied aquifer" if both types are present within the embark rectangle (also note that the biomes of neighboring tiles can "spill over" into a tile, resulting in different, unannounced aquifers in those parts).
+
+## Light aquifers
+
+Light aquifers are by far the most common (being ~19 out of every 20 aquifers), and produce water slowly enough that they can easily be penetrated with minimal effort by digging out one level at a time and walling it off reasonably quickly. Light aquifers can be useful for low-water applications such as slowly filling a cistern for wells, or feeding a waterfall.
+
+An open tile will receive water from a light aquifer only if it is directly north of, south of, east of, west of, or below a tile of the aquifer (not in the tile above them, nor in any diagonally-adjacent tiles). The amount of water that the open tile receives is random, on average four per month, possibly reaching as low as two or as high as six. The same amount of water is received regardless of the number of adjacent aquifer tiles.
+
+Since water will leak into tiles below an aquifer, you must dig out and wall off or smooth the same tiles in every single damp Z-level you wish to utilize, or else find all lower z-levels flooded from a seemingly unknown source; the rough aquifer walls above. It may seem as though the floor is leaking water, but it is actually the ceiling. There is no need to smooth or construct floors, as only rough wall tiles will leak water. However, if what you're trying to do is dig out a cistern, the most efficient way is to simply dig a large area out from directly under an aquifer layer, since every single tile will fill with water at a steady rate until it reaches 7/7. You'll know you're digging in the right level to make a cistern when every single tile you're trying to dig out is damp stone, but the layer below is dry.
+
+If you wish to excavate a large area within a light aquifer without painstakingly and continually walling it off, dig regular drains to an open area in a non-aquifer layer where the water can evaporate more quickly than it arrives. Note, however, that the open area that the water drains to will need to be much larger than the area of the aquifer that has been dug out. Or drain the water off the edge of the map.
+
+Unlike heavy aquifers, light aquifer tiles do not absorb (drain away) water.
+
+Although digging through light aquifer walls is not very dangerous, your dwarves will continuously cancel designations with the "damp stone" warning with each new tile revealed, unless that is disabled in Standing orders , otherwise the player must repeatedly re-designate light aquifer squares to get the dwarves to mine it, making it a tedious affair.
+
+## Heavy aquifers
+
+Unlike light aquifers, heavy aquifers produce water almost immediately, effectively halting excavation at or 1 z-level below the aquifer level. This, in conjunction with the fact that they are often located in areas rich in loam and sand, makes it difficult to find great quantities of stone in areas with heavy aquifers, making them more challenging.
+
+Rough heavy aquifer walls also act as an infinite sink for water, just like an open map edge. A single aquifer tile can absorb any amount of pressurized water each tick, limited only by the supply. One less obvious consequence is that if an opening is made through a multi-layer aquifer, only the lowest opened layer will ever fill with water.
+
+Empirically, heavy aquifers gain approximately 1/7 water every 14 ticks, though production has been observed to vary from 2-28 ticks. This rate does not appear to change significantly based on the number of adjacent aquifer tiles.
+
+## Where they are found
+
+Aquifers appear based on the drainage of the terrain. Low elevations - particularly those near rivers and oceans - are more prone to having an aquifer present, while locations closer to mountains are much less likely, but still possible. Depending on the embark location's biomes, you may embark to an area containing no aquifers, or up to several aquifers throughout your map.
+
+Layers which can contain aquifers:
+
+ - sandy clay loam
+
+ - silty clay loam
+
+ - loam
+
+ - sandy loam
+
+ - silt loam
+
+ - loamy sand
+
+ - silt
+
+ - sand
+
+ - yellow sand
+
+ - white sand
+
+ - black sand
+
+ - red sand
+
+ - peat
+
+ - pelagic clay
+
+ - calcareous ooze
+
+ - siliceous ooze
+
+ - sandstone
+
+ - conglomerate
+
+ - puddingstone
+
+ - kaolinite
+
+Layers which cannot contain aquifers, despite their names suggesting otherwise:
+
+ - clay
+
+ - silty clay
+
+ - sandy clay
+
+ - clay loam
+
+ - siltstone
+
+ - mudstone
+
+ - claystone
+
+## Working in aquifers
+
+Some points to keep in mind:
+
+ - Water on the tile where a worker is standing will cause job cancellations if it gets too high. A construction job (e.g. wall building) will be suspended by 2/7 depth, but a mining job will only be stopped by 4/7 depth of water.
+
+ - Flowing water will cause parents to drop their infants, leading to job cancellations, and occasionally fun.
+
+ - Aquifers do not create water in diagonal tiles, but do create water in open tiles directly below them. Therefore, you will want to dig two z-levels below the lowest aquifer layer before continuing with your fortress.
+
+## Probing an aquifer
+
+You can discover what layer lies below an aquifer layer by digging up/down stairs into the aquifer. This will reveal the tile below the aquifer layer, and if this is non-aquifer (such as clay, ore, or bedrock) then you know the aquifer is only 1 Z-level deep at that location. This method can only be used to determine whether the aquifer is 1 layer deep, or multiple layers deep, but this is still enough information to help plan how to penetrate it. Using a pump-based method is highly recommended for multiple layer heavy aquifers.
+
+## Dealing with heavy aquifers
+
+## Going around
+
+If your embark site is covered by multiple biomes, there is a chance the heavy aquifer is not present in every biome. In some maps this may be indicated by an outcropping of stone in a landscape otherwise composed of soil; in other maps the change in biome might be visible as a change in soil type, vegetation type or density. You might be able to dig down through a biome that doesn't have a heavy aquifer, to a Z-level below the heavy aquifer, and then (if you wish) tunnel beneath the heavy aquifer to the previously-inaccessible region.
+
+Even if all the biomes of your site contain aquifers, they might not all be at the same Z-level, so you still might be able to dig down in one biome, reaching a Z-level beneath the aquifer in another biome.
+
+Additionally, if your biome contains deep cliffs (such as a river gorge), it may be possible to build a staircase down the side of the gorge past the aquifer.
+
+## The double slit method
+
+Main article: Double-slit method
+
+This is one of the most commonly-used methods, due to its convenience and power. It was originally developed by QuantumMenace, and is also mentioned below under the pump method.
+
+## The hatch trick
+
+
+[...truncated...]

@@ -1037,6 +1037,170 @@ cmd_inspect() {
     run_lua dfkit/inspect "${NUMS[@]}"
 }
 
+# WHERE THE TWO DOCUMENTATIONS LIVE.
+#
+# DFHack ships its own manual inside the image -- 3.9MB, 273 tool pages, the
+# same text as readthedocs -- and until this verb existed AGENT.md named it as a
+# bare path and nothing else, so finding one tool's page meant knowing that
+# `tools/<name>.txt` is the shape. The game wiki is the opposite case: nothing
+# in the container held it at all, and DFHack's docs never explain the GAME
+# (what a farm plot needs, how brewing works, what a mood is).
+DOCS=$DF/hack/docs/docs
+WIKI=${DFK_WIKI:-${DFKIT%/*}/wiki}
+
+# IS THE TOOL ACTUALLY IN THIS BUILD? Asked of the filesystem, not of the docs.
+#
+# DFHack documents tools it does not build: 50 of the 273 pages are tagged
+# `unavailable`, and `labormanager.txt` reads exactly like a working tool's page
+# while no labormanager.plug.so exists here. An agent that reads the page and
+# runs the tool gets nothing back and no way to tell the docs were describing
+# somebody else's build. That is this house's deadly sin -- an instrument
+# describing a capability that is not there -- so the answer comes from the
+# files and the tag is only quoted beside it.
+doc_where() {   # doc_where <tool> -> "plugin <path>" | "script <path>"
+    local n="$1" f
+    if [ -f "$DF/hack/plugins/$n.plug.so" ]; then
+        printf 'plugin %s\n' "$DF/hack/plugins/$n.plug.so"
+        return 0
+    fi
+    f=$(find "$DF/hack/scripts" -name "$n.lua" -print -quit 2>/dev/null)
+    [ -n "$f" ] && { printf 'script %s\n' "$f"; return 0; }
+    return 1
+}
+
+cmd_doc() {
+    [ -d "$DOCS" ] && [ -d "$DOCS/tools" ] || {
+        echo "DFHack's docs are not in this image (looked in $DOCS)." >&2
+        return 1
+    }
+    case "${1:-}" in
+        ''|-l|--list)
+            echo "DFHack's own manual, as shipped in this image ($DOCS):"
+            echo "  $(ls "$DOCS"/tools/*.txt 2>/dev/null | wc -l) tool pages. Not every one is a tool THIS build has;"
+            echo "  ask for it by name and the answer says which."
+            echo
+            echo "  dfk doc <tool>      one tool's page, and whether this build has it"
+            echo "  dfk doc -s <text>   search every tool page for a phrase"
+            echo
+            echo "The tools, by tag:"
+            sed -n '1,60p' "$DOCS/Tags.txt" 2>/dev/null | sed 's/^/  /'
+            return 0 ;;
+        -s)
+            shift
+            [ $# -eq 0 ] && { echo "usage: dfk doc -s <phrase>" >&2; return 2; }
+            # NEWS.txt and NEWS-dev.txt are five thousand lines of changelog
+            # about versions we do not run; unexcluded they are most of what
+            # any search returns.
+            grep -rin --color=never --include='*.txt' \
+                 --exclude='NEWS.txt' --exclude='NEWS-dev.txt' -- "$*" "$DOCS" 2>/dev/null \
+              | sed -e "s|^$DOCS/||" -e 's/\.txt:[0-9]*:/: /' \
+              | cut -c1-220 | head -25
+            return 0 ;;
+    esac
+
+    local name="$1" page matches tags where
+    if [ -f "$DOCS/tools/$name.txt" ]; then
+        page="$DOCS/tools/$name.txt"
+    else
+        page=$(find "$DOCS/tools" -name "$name.txt" -print -quit 2>/dev/null)
+    fi
+    if [ -z "$page" ]; then
+        # Never a loose first match. With 273 pages, `dfk doc labor` would come
+        # back as autolabor's page with nothing on it to say a guess was made.
+        matches=$(find "$DOCS/tools" -iname "*$name*.txt" 2>/dev/null \
+                  | sed -e "s|^$DOCS/tools/||" -e 's/\.txt$//' | sort | head -20)
+        if [ -z "$matches" ]; then
+            echo "No DFHack tool page named '$name'." >&2
+            echo "  \`dfk doc -s $name\` searches inside every page." >&2
+            return 1
+        fi
+        echo "No tool page named exactly '$name'. These match:" >&2
+        printf '%s\n' "$matches" | sed 's/^/  /' >&2
+        return 1
+    fi
+
+    tags=$(sed -n 's/^Tags: //p' "$page" | head -1)
+    if where=$(doc_where "$name"); then
+        echo "IN THIS BUILD: ${where%% *} at ${where#* }"
+    else
+        echo "NOT IN THIS BUILD: there is no hack/plugins/$name.plug.so and no"
+        echo "  hack/scripts/**/$name.lua in this image. Running it will fail."
+        if [ "$tags" = unavailable ]; then
+            echo "  DFHack's own docs tag this page \`unavailable\`, which agrees: the tool"
+            echo "  is documented here, not built here."
+        else
+            echo "  DFHack's docs tag it \`$tags\`, so it may be a built-in command rather"
+            echo "  than a file; \`dfk raw $name\` is the only way to be sure."
+        fi
+    fi
+    [ -n "$tags" ] && echo "TAGS: $tags"
+    echo
+    cat "$page"
+}
+
+# `dfk wiki <topic>` -- how the GAME works, which DFHack's manual never covers.
+#
+# The cache is the wiki's MAIN namespace: current content, covering v50 through
+# 53.16, the version we run. "DF2014:" is v0.47.05, the pre-Steam game, and
+# serving it is how this verb answered questions about a different game for as
+# long as it existed (/opt/JOURNAL.md 65).
+#
+# There is no fetch here, unlike the builder's copy on the host. Outbound
+# traffic from this container goes through the Worker, so a live fetch is not
+# something the agent can do, and offering it would be a verb that always fails.
+cmd_wiki() {
+    [ -d "$WIKI" ] || { echo "The wiki cache is not in this image (looked in $WIKI)." >&2; return 1; }
+    case "${1:-}" in
+        ''|-l|--list)
+            # SOURCE.txt is the attribution notice this cache travels under,
+            # not a page about the game, so it is never offered as a topic.
+            local pages
+            pages=$(find "$WIKI" -maxdepth 1 -name '*.txt' ! -name SOURCE.txt 2>/dev/null | sort)
+            echo "How the GAME works -- $(printf '%s\n' "$pages" | grep -c .) pages of the Dwarf Fortress wiki, cached here."
+            echo
+            printf '%s\n' "$pages" | sed -e 's|.*/||' -e 's/\.txt$//' -e 's/_/ /g' -e 's/^/  /'
+            echo
+            echo "  dfk wiki -s <phrase>   search inside all of them"
+            return 0 ;;
+        -s)
+            shift
+            [ $# -eq 0 ] && { echo "usage: dfk wiki -s <phrase>" >&2; return 2; }
+            grep -rin --color=never --include='*.txt' --exclude=SOURCE.txt -- "$*" "$WIKI" 2>/dev/null \
+              | sed -e "s|^$WIKI/||" -e 's/\.txt:[0-9]*:/: /' \
+              | cut -c1-220 | head -25
+            return 0 ;;
+    esac
+
+    # Spaces become underscores, which is how the wiki names its pages:
+    # "strange mood" -> Strange_mood.txt.
+    #
+    # Built with tr, and NOT with `${*// /_}`, which silently does nothing here:
+    # a pattern substitution on `$*` is applied to each positional parameter on
+    # its own and the results are then joined, so the space BETWEEN two
+    # parameters is never a character the pattern can see. `wiki strange mood`
+    # came out as "strange mood" and went to the miss branch.
+    local q page matches
+    q=$(printf '%s' "$*" | tr ' ' '_')
+    page=$(find "$WIKI" -maxdepth 1 -iname "$q.txt" ! -name SOURCE.txt -print -quit 2>/dev/null)
+    if [ -z "$page" ]; then
+        matches=$(find "$WIKI" -maxdepth 1 -iname "*$q*.txt" ! -name SOURCE.txt 2>/dev/null \
+                  | sed -e 's|.*/||' -e 's/\.txt$//' | sort | head -20)
+        if [ -z "$matches" ]; then
+            echo "No cached wiki page for '$*'." >&2
+            echo "  \`dfk wiki -s $*\` searches inside every page; \`dfk wiki\` lists them." >&2
+            return 1
+        fi
+        echo "No page named exactly '$*'. These match:" >&2
+        printf '%s\n' "$matches" | sed -e 's/_/ /g' -e 's/^/  /' >&2
+        return 1
+    fi
+    cat "$page"
+    echo
+    # Attribution is a licence term, not a courtesy: the wiki is MIT + GFDL,
+    # both of which require it. See $WIKI/SOURCE.txt.
+    echo "-- Dwarf Fortress Wiki (dwarffortresswiki.org), MIT + GFDL. $WIKI/SOURCE.txt"
+}
+
 cmd_dig() {
     local what="${1:-home}"; shift || true
     local ax ay az
@@ -1268,7 +1432,7 @@ cmd_fort() {
 # `blueprints` is deliberately NOT on the list. It is harmless, and one
 # exception granted for harmlessness is how the list stops meaning anything.
 case "${1:-help}" in
-    help|--help|-h|screen|gui|raw|fort|forts) ;;
+    help|--help|-h|screen|gui|raw|fort|forts|doc|wiki) ;;
     *) require_site || exit 1 ;;
 esac
 
@@ -1302,6 +1466,8 @@ case "${1:-help}" in
     findspot) shift; run_lua dfkit/findspot "$@" ;;
     apply)    shift; cmd_apply run "$@" ;;
     undo)     shift; cmd_apply undo "$@" ;;
+    doc)      shift; cmd_doc "$@" ;;
+    wiki)     shift; cmd_wiki "$@" ;;
     fort)     shift; cmd_fort "$@" ;;
     forts)    shift; cmd_forts ;;
     raw)      shift; run_lua "$@" ;;
@@ -1372,6 +1538,13 @@ dfk - control the fortress.
                       CALL, not yours - ask, do not decide. It changes nothing
                       in the game and deletes nothing: the save still loads and
                       the records are kept. `--unretire <key>` undoes it.
+  dfk doc <tool>      DFHack's own manual page for one tool, AND whether this
+                      build actually has it. It documents tools it does not
+                      ship, and those pages read exactly like the rest
+  dfk doc -s <text>   search every tool page for a phrase
+  dfk wiki <topic>    how the GAME works: farming, brewing, moods, trade,
+                      aquifers, stress. DFHack's manual never covers any of it
+  dfk wiki -s <text>  search those pages
   dfk raw <cmd>       run any DFHack command directly
 
 There is no verb here for saving, loading, creating or switching fortresses.

@@ -1,0 +1,66 @@
+# Immigration
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+"Migration" redirects here. This article is about people migrating into your fortress, for the opposite see emigration.
+
+Immigration is the process of people from another site of your home civilization moving into your fortress. As the fortress prospers, migrants will be attracted in larger numbers, these will arrive in groups once per season. In the early seasons after establishing the outpost, a smaller migrant group of 2-10 arrives, followed by a large group in the low double digits in the second spring one year after embarking. A notification will be received upon arrival, the migrant group will spawn at the edge of the map and proceed to march into your fortress and to the nearest meeting hall. 
+
+Migrants come from all walks of life; from historical figures and skilled craftsdwarves, to unwashed refugees fleeing the horrors of the land. Each group will often include such things as children and domestic animals, including both pets and stray livestock - be prepared with adequate food, drink, and beds, among other things. 
+
+The player can also initiate immigration by requesting workers from their holdings, and by accepting petitions for residency from visitors from nearby civilizations. Note that the migrant population must be managed carefully, as if it's too low, there might not be enough people available to maintain the fortress and its defenses, and if it's too high, the fortress may not be able to support your population, leaving them to the mercy of hunger, marauding raiders, and worse. However, migration waves are generally a good thing — if you're prepared for them.
+
+## Skills and labor preferences
+
+Migrants emerging out of the map's edge.
+Each migrant can arrive with a wide collection of skills, often greater than possible with one of the starting 7 dwarves, and experience levels as high as Legendary. Any and all skills might be represented, including obscure military skills (like blowgunner), high levels of one or more social skills, crutch walker, concentration and others - it's even possible to have dwarves with skills that may not be obtainable in fortress mode, like tracking or pikedwarf. However, immigrant skills are influenced by your fortress' needs — migrants with skills your fortress uses a lot, or that your fortress does not have at all, are more likely to show up at your gates. Important skills (mining, food production, and basic crafting, according to Toady) are weighed more heavily than other skills. 
+
+Migrants may also arrive with equipment matching their skills; for example, a miner migrant may bring a pick with them.
+
+Many immigrants were pre-existing historical figures. These immigrants come to your fortress with skills representing their history, or wounds that they have suffered during world generation. They may even be vampires or werebeasts. Necromancers and intelligent undead from previous player fortresses may also immigrate.
+
+## Limiting/preventing immigration
+
+The game tab under the settings menu lists a "Population Cap" setting which immediately prevents further immigration once at the desired number. This includes the two hardcoded migrant waves, but does not include babies. There is also a "Strict Population Cap" setting which prevents both immigration and babies when reached. Both can be violated by a few special cases, such as the arrival of a monarch. Keep in mind that adjusting the population caps do not adjust population requirements (such as 80 to get a king). Such requirements can be modified in the game's advanced difficulty settings for your fortress.
+
+The number of migrants depends on the created wealth of your fortress and is affected by your dwarves' activities. Note that if your fortress should ever become a mountainhome, you will receive an additional migration wave with the promotion, regardless of your population cap. The number of migrants is affected by how far below the population cap your fortress is. If your fortress is one dwarf short of the cap, you will receive a single migrant (if any). Also note that population cap will not remove dwarves from an existing fortress but will prevent new ones from immigrating or being born.
+
+It is worth noting that you need a minimum population of 20 before any of your dwarves will experience strange moods.
+
+To reiterate, the population cap is a (mostly) hard limit on the number of dwarves in your fortress. If you want a fortress with 50 dwarves, simply set the "Population Cap" and "Strict Population Cap" settings in the game tab to 50.
+
+## Immigration mechanics
+
+The date on which immigrants appear in a season is determined at the start of that season, but the number of immigrants and their skills are determined when the migrant wave arrives. Typically there are two migrant waves that will appear no matter what (referred to as hardcoded waves) in the first two seasons. There is never a migration in the first winter - literally not even a The fortress attracted no migrants this season message.
+
+After the first two hardcoded waves, migrants will not arrive until the fortress has accumulated enough wealth, which must be reported by visitors such as merchants. A trade does not have to happen.
+
+Migrant skill levels seem to depend on the size of the home civilization; a difference will be noticed if you picked a dwarven civilization that was not well-established (few towns or none) compared to a well-established one.
+
+The two hardcoded waves may not show up for a while if the fort does not start on the 15th day of Granite. Note that there may be various reasons for a hardcoded migrant wave to not show up at all, such as if it were blocked by a siege, or if it is not the first fort in the world. 
+
+To be eligible for immigration, the migrant must be a dwarf (or the same race as the fortress in a modded playthrough) and a citizen of your civilization. Nobles who are [DUTY_BOUND] will never emigrate from their site.
+
+In rare cases, your civilization may undergo a civil war. If this is the case, no immigrants will join your fort after the two hardcoded waves.
+
+## Migrant wave sizes
+
+The first two migrant waves have a minimum size of 1, if a wave member has a relative in your group already, and a maximum size of 10. The size of these waves is unaffected by fortress wealth, danger, or even the extinction of their home civilization. Note that there may be various reasons for a hardcoded migrant wave to not show up, like if it was blocked by a siege or if it is not the first fort in the world. The third migrant wave and on are influenced by the created wealth of the fortress, with more wealth attracting more immigrants (more research is needed to determine specifics) - specifically, influenced by the fortress wealth as reported by the last outgoing dwarven caravan. Wealth created after the caravan leaves has no influence until the next year's caravan leaves. If the caravan fails to make it out, then the fortress' wealth is not reported. If the dwarven liaison makes it out, but the caravan does not, the liaison does not report on fortress wealth.
+
+Imported wealth, caravan sales figures, absolute caravan profit and caravan profit margin either have no effect on migration numbers, or only have an effect by applying a percent modification to the numbers driven by created wealth. If a fortress manages to trade (not offer) away 100% of its created wealth, then no immigrants will come the next season. More research is needed to determine if the statistics have any influence on migration numbers.
+
+One factor which is known to affect migrant wave size is the total size of your fortress's units list (all 4 categories), which consists of dwarves, invaders, merchants, and animals which either died or currently live at your fortress. As this number increases, the maximum size of migrant waves will be reduced: starting at a local population of 1000, migrant wave sizes are limited to 10, and at subsequent levels of 1300, 1600, 1800, 2000, 2200, 2400, 2600, 2800, and 2900, the limit is decreased by 1, and once you reach a local population of 3000 you will cease to get migrants at all.
+
+The game will cull unimportant dead units eventually, see CULL_DEAD_UNITS_AT in settings. DFHack also has the command fix/dead-units that can clear uninteresting (unnamed) dead units from the units list and allow migrants to arrive again.
+
+The largest wave size reported to date is 77 
+
+## Fortress Failure Migration
+
+If a fortress is abandoned during unhappy, stark raving mad times, the citizens can migrate to your new fortress still stark raving mad (berserk possibly, further looking into required). Likewise, if your fortress happened to have any husks around when it was abandoned, some of them may also migrate to your new fortress.
+
+## Deterring migrants
+
+
+[...truncated...]

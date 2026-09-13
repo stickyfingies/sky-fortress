@@ -1,0 +1,90 @@
+# Health care
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+A hospital location allows wounded dwarves to rest and receive care and treatment. Hospitals use any beds, Tables, traction benches, and chests that have been built within the zone. The hospital will requisition thread, cloth, splints, crutches, plaster powder (for casts), buckets, and soap for medical use. These will be stored within the hospital's containers; you may adjust the desired quantities.
+
+Doctors are dwarves assigned to any of the four doctoring occupations: diagnosis, surgery, setting bones, and doctor, which does all of the above. All doctors in the fortress operate under the instruction of the chief medical dwarf, an appointed noble. Doctors perform their medical procedures on a dwarf only after treatment has been prescribed by a diagnostician. Doctors do not (yet; one must use DFHack in the interim) perform any healthcare on animals. Suturing and wound dressing are done by orderlies, but their quality is not impacted by any skills, so having all dwarves assigned to it has no negative effect.
+
+Dwarves assigned roles via the hospital zone will only begin doing them once the labors for all dwarves have been updated. To quickly achieve this, go to the labor menu and set 'only selected dwarves mine' to 'no dwarves mine' and then set back to 'only selected dwarves mine', or do anything else in work details.
+
+All beds within a hospital location are automatically hospital beds, where injured dwarves will go (or be brought) to recuperate. Tired, healthy dwarves will occasionally camp there too if the hospital is close, even if they have their own bed. 
+
+## Setting up a hospital
+
+Hospitals are designated as locations. Designate a Meeting Area zone in the usual way, then select the Add Location button (plus sign) and select Hospital. Any amount of zones can be added to the hospital in the same way, selecting the existing hospital name instead of clicking "new hospital" at the top of the menu. Select the view location button () allows you to check the equipment and medical supplies missing/available to your hospital.
+
+ - Place enough beds in that zone to ensure you can keep all wounded dwarves in the hospital. Dwarves can lie on the ground instead of in beds if none are available, but this is not ideal.
+
+ - Place at least one table (b-f-t) for surgeons to perform surgery on. Adjacency to beds makes it easier to move a patient for surgery. You may perform surgery without tables; it will be messier.
+
+ - Multiple dwarves may undergo simultaneous surgeries on the same table.
+
+ - Place one or more traction benches (b-f-T) to handle compound fractures when the dwarf requires "immobilization."
+
+ - Each traction bench can only accommodate one dwarf at a time, and the dwarf may be there for quite some time, so plan accordingly.
+
+ - Place chests (b-f-h) to store medical supplies reserved for hospital use. Once placed, dwarves will start stocking the hospital with medical supplies, you can track their progress and change storage limits in the zone's menu. A small hospital can manage with two containers, while a fully-fledged fortress with an adventurous military may need as many as eight. (Containers are not strictly necessary; doctors can and will use supplies from anywhere, but dedicated hospital containers allow you to earmark some supplies for medical use - for example, to prevent the auto-looming of every last thread.)
+
+Medical Staff: 
+
+ - Assign dwarves to one of the doctoring occupations and they will do them once work details have been updated. You might want to set several dwarves to be dedicated doctors, with diagnosis labor well-covered - without a diagnosis, patients cannot be treated, if they cannot be treated, they will occupy the hospital area until they die, performing no function. Any dwarf who is assigned as a doctor or diagnoser can diagnose dwarves. Once a patient is diagnosed, you can see on the individual health screen what procedures are needed, for example, washing or suturing. Low-skilled diagnosers may miss syndromes, so if you're having an epidemic of flesh melting extract, it may be best to only have your best diagnosers on duty.
+
+ - If you use a burrow to keep doctors near the hospital zone, ensure that this burrow covers all needed materials or you could get job cancellations because of a lack of material. Thread/cloth stockpiles, and items bought from caravans (e.g. plaster early in the game) are often the most troubling.
+
+## Skills and injuries
+
+There are five skilled doctoring labors and two unskilled supporting hauling labors involved in healthcare:
+
+Labor | Use
+Diagnostician | Determines what procedures (of the other four) are necessary. Bad diagnosers might miss syndromes that others won't.
+Surgeon | Repair internal organ damage, excise necrotic tissue or serious injuries to muscle or bones. Good surgeons cause less bleeding in their operations.
+Bone doctor | Sets simple breaks for healing
+Suturer | Stops serious bleeding. Part of the default orderly work detail.
+Wound dresser | Finalizes closed wounds for healing. Part of the default orderly work detail.
+Recovering wounded | Hauls wounded units to the hospital. Part of the default orderly work detail.
+Feed patients/prisoners | Gives food/water to patients/prisoners. Part of the default orderly work detail.
+
+Those with the recover wounded labor will attempt to carry an injured dwarf to a hospital zone, or, lacking one, to the nearest unoccupied bed. Dwarves are not light, especially ones in full armor, so these laborers should not have low strength attributes. Note that recovering wounded appears to be an extremely low priority task, and since immobile patients will need to be carried to a hospital before diagnosis, it may be necessary to temporarily disable all other labors on dwarves with this labor to get the wounded moved quickly.
+
+Once in the hospital, a diagnoser will then evaluate the patient and prescribe a treatment, which any doctor who have the appropriate medical labors enabled (including themselves) may carry out – dwarves cannot be treated without a diagnosis. Depending on the injury, a treatment job will occur. Diagnosis is often required between procedures as well.
+
+After diagnosis, injuries to various body parts will be revealed. The color of the text will indicate the severity of the wound, from least to most serious, as follows:
+
+NONE: No recorded active wounds on the part.
+MINOR: Any damage that doesn't have functional/structural consequences (might be heavy bleeding, though).
+INHIBITED: Any muscular, structural, or functional damage, without total loss.
+FUNCTION LOSS: An important function of the part is completely lost, but the part is structurally sound (or at least partially intact).
+BROKEN: The part has lost all structural integrity or muscular ability.
+MISSING: The part is completely gone.
+
+ - Internal Organs can be treated or removed by a surgeon using tables and traction benches, and are typically caused by piercing injuries.
+Surgery also covers the repair of infected or rotten wounds, which are typically caused by lack of soap, poor water access for cleaning, delayed medical care, or just bad luck.
+
+ - Bones can be set and treated by bone doctors using thread and cloth (for minor fractures), splints and casts, or traction benches, depending on severity. Grasping is often impaired during healing. The Immobilization Request status tag is an indication that a splint or plaster cast is required. Multiple overlapping and compound fractures require a surgeon. Typically caused by blunt trauma.
+
+ - Skin and muscle can be treated by a suturer using thread and cloth. The wound will continue to bleed until sutured. Severe wounds to the hands can impair grasping during healing. Typically caused by slashing injuries.
+
+ - Closed wounds will be dressed by a wound dresser.
+
+Any dwarves with the feed patients/prisoners labor will attempt to give food or a bucket of water to a hungry or thirsty patient. By default, all dwarves start with the non-doctoring, supporting labors enabled; these have no corresponding skills, do not cause experience gain, and merely are activities that can be performed by any dwarf, but can be disabled for those with more important labors.
+
+## Infection
+
+Every open wound can become infected. Infections may heal over time; however, many dwarves will die due to infection, often months after the actual wounding. The creature that caused the infection will be credited for the kill.
+
+Causes of infection include:
+
+ - No cleaning of the wounds.
+
+ - Cleaning with water from a stagnant water source, or cleaning with water laced with mud. 
+
+ - Cleaning without soap.
+
+ - Bad luck
+
+An infection effectively causes constant internal bleeding, and if the infected dwarf is healthy enough, they can naturally replenish their blood quickly enough to outpace the infection.
+
+
+[...truncated...]

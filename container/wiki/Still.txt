@@ -1,0 +1,22 @@
+# Still
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+The still is the source of all home-made alcohol for a fort and is an essential workshop for any fortress. A still also allows dwarves to extract gnomeblight from kobold bulbs into a glass vial. A dwarf must have the brewer labor activated in order to use a still.
+
+The four tasks available at a still are:
+
+ - Extract from Plants
+
+ - Brew drink from plant
+
+ - Brew drink from fruit
+
+ - Make mead
+
+Brewing alcohol requires an available empty barrel or large pot and something to brew, either a brewable plant, fruit, or honey. You may set specific plants and fruits to be used or not used through the y Labor menu in Kitchen tab. Note that you are unable to set honey bee honey to be brewed or not brewed, because making mead is a different task than brewing.
+
+Every unit of plant, fruit, or honey brewed at a still produces 5 units of alcohol. A single stack of plants will be brewed for each task, and the resulting booze will be placed into a single barrel - a stack of Plump helmet will produce Dwarven wine and will only occupy a single barrel. Skilled growers, who tend to plant seeds more skillfully and produce larger stacks, can therefore reduce the number of barrels required to store alcohol, which in turn minimizes the required stockpile size. Brewing produces seeds from ingredients that have seeds if the number of those seeds in the fortress is less than the per-plant limit of 200 (this number can be modified in the settings).
+
+Retrieved from "https://dwarffortresswiki.org/index.php?title=Still&oldid=311486"

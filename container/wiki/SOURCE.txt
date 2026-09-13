@@ -1,0 +1,28 @@
+Where these pages came from, and under what terms
+=================================================
+
+40 pages of the Dwarf Fortress Wiki (https://dwarffortresswiki.org), fetched
+2026-09-10 and cached here as trimmed plain text. They are served by
+`dfk wiki <topic>`.
+
+NAMESPACE. These are MAIN-namespace pages, which are the wiki's current
+content and cover v50 through 53.16 -- the version this image runs. The
+"DF2014:" namespace is v0.47.05, the pre-Steam game, two major versions behind
+us, and is deliberately NOT used here (/opt/JOURNAL.md 65, where serving it
+silently answered questions about a different game).
+
+WHAT WAS DONE TO THEM. HTML stripped to text, tables flattened to
+"cell | cell | cell" rows, and each page capped -- a raw page is ~80KB and
+volume is the enemy for a small model. Each file keeps a header naming the
+page and the namespace. No text was rewritten.
+
+LICENCE. The wiki releases contributions under the MIT and GFDL licences
+("You agree, by posting on this wiki, to release all your contributions under
+the MIT and GFDL licenses", Dwarf Fortress Wiki:Copyrights). Both require
+ATTRIBUTION, and the GFDL adds SHARE-ALIKE, so these files travel with this
+notice, `dfk wiki` prints a credit line under every page it shows, and this
+directory must not be stripped of either when the image is redistributed.
+
+CREDIT. Dwarf Fortress Wiki and its contributors, https://dwarffortresswiki.org
+
+Dwarf Fortress itself is by Bay 12 Games and is not covered by the above.

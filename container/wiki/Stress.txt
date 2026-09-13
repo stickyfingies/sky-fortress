@@ -1,0 +1,75 @@
+# Stress
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+!!UNKNOWN!!  · xTATTEREDx  · +FINE+  · *SUPERIOR*  · ≡EXCEPTIONAL≡  · ☼MASTERWORK☼
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+At least it wasn't blood rain...
+Art by theRealOdieman 
+Stress is a condition that is similar to unhappiness in earlier versions. It will cause the dwarf to flash with a downward red arrow, and Over the long term, Urist McStressed has been under a great deal of stress. will show on their thoughts and preferences tab.
+
+Dwarves under stress for long periods of time will develop worse symptoms of stress, e.g: Urist McStressed has become haggard and drawn due to the tremendous stresses placed on him.. In the short term, excessive levels of stress will lead to temporary emotional breakdowns – throwing tantrums, slipping into depression, or stumbling around obliviously. If they're under stress for prolonged periods of time, dwarves will become Harrowed, their thoughts and preferences tab reading: Urist McStressed has been utterly harrowed by the nightmare that is his tragic life. If a harrowed dwarf experiences a stressful event like observing death, it will lead to insanity.
+
+Animals can also be stressed, which seems to happen when an animal has been constrained for a long time.
+
+## Technical details
+
+Internally, stress level is tracked by two numbers, where a negative number is good and a positive number is bad – it is not possible to view these numbers without third-party utilities. 
+
+Short-term stress ranges from -100000 to 100000, it is affected by emotions and directly correlates with a creature's mood: the happy or angry emojis which are labelled "stress level" in game and range from escatic to miserable.
+
+Long-term stress ranges from -50000 to 120000, it is a gradual accumulation of short-term stress, the only indication of a dwarf's long term stress are statuses: stressed at +25000, haggard at +50,000 and harrowed at +100,000.
+
+Only if both short-term and long-term stress are high does a creature become prone to emotional breakdowns.
+
+Under "ideal" circumstances, long term stress can increase by at most 20,160 per year, and decrease by at most 43,564 per year , this means it takes several years for a dwarf to become haggard, even if the dwarf is in a very bad mood, but a full recovery also takes several years, even if the dwarf is in an excellent mood - but in the meantime the good mood does protect against breakdowns.
+
+Despite the nomenclature "short-term stress" it can take several years to improve a dwarf's short-term stress level from miserable to ecstatic.
+
+## Detailed mechanics
+
+## How stress works
+
+First, to bust a myth: discipline is not an indicator of how well a dwarf copes with stressful situations, but there is a correlation that will be explained below.
+
+When a dwarf experiences an emotion, whether from an immediate experience or from revisiting a long-term memory, a certain number of points, which will be called "stress points", are added to that dwarf's "stress score". The dwarf keeps a running tally of their stress points, determining their mood. Unhappy thoughts add to the stress score, happy thoughts subtract from the stress score. It is confirmed that there are only two things that affect stress: the emotions that a dwarf experiences, each of which is shown on the thoughts and preferences screen, and a return towards a neutral point over time.
+
+There are three key personality traits which determine a dwarf's propensity to experience stress: bravery, which determines how fast a dwarf accumulates stress; stress vulnerability, which determines how much stress a dwarf can experience before breaking [note 4]; and anxiety, which determines how fast a dwarf dissipates stress. A fourth trait, depression propensity, seems to be related to the difficulty of recovering an unhappy dwarf, but requires additional testing.
+
+There are some experiences which have a constant and predictable effect across all dwarves and others that are much more variable. In assessing the impact of an experience on a dwarf's stress score, a key measure is whether or not the resulting emotion was promoted to a dwarf's long term memory, as these tend to be the stronger emotions and are those that are revisited.
+
+The results below are taken from a sample of 300 dwarves across 3 fortresses, where all dwarves had been in their fortress for more than 2 years. The fortresses were designed to "molly-coddle" the dwarves, shielding them as much as possible from rain, death, corpses and miasma, and promoting happy thoughts as much as possible (after year 2, because it took 2 years and 5 migrant waves to reach that point with the infrastructure). The fortresses each had 150+ dwarves and had been run for 7 years. The overall mood of the fortresses after 7 years was 45% happy to ecstatic, 55% fine, less than 1% unhappy (4 dwarves in total).
+
+## Stress reducers
+
+## Bedrooms
+
+More than 99% of dwarves had short-term memories of feeling blissful sleeping in a bedroom like a personal palace, 89% were also experiencing long-term memories of remembering feeling blissful about their bedroom. This was achieved by giving them a 3x3 engraved bedroom.
+
+## Dining room
+
+88% of dwarves had short-term memories of feeling blissful eating in a legendary dining room, 70% were also experiencing long term memories of remembering feeling blissful about their dining room. This was achieved by digging out a 15 x 20 room and designating it as a dining room; it doesn't take much to impress them in this regard, but to force them to eat there, you have to restrict placing unallocated tables anywhere else in the fortress.
+
+## Meaningful work
+
+93% of dwarves were satisfied at work, 62% had long term memories of being satisfied at work. Curiously, a number of dwarves had two memories of being satisfied at work. Satisfaction is a low-strength emotion, so it is suspected that this is the result of a long-term memory being overwritten by a stronger short-term memory of a different group, then cycling back in again because it was a frequent experience always ready to be promoted back from short-term memory. From what was seen, hauling is not a satisfying job, but any job which enables a skill increase can be satisfying work, so long as it doesn't conflict with a dwarf's personality (for example, a butcher will get unhappy thoughts if they have a deep respect for nature).
+
+## Military training
+
+Military training is HUGE. After year 2 in each fortress, all dwarves were put into squads (no armor, no weapons), with each squad scheduled for one or two months of military training per year. 93% of dwarves had happy long-term memories of something relating to their military training, with 34% having more than one positive long-term memory. Gratitude or pleasure from sparring was the most common, with interest in improving a military skill (wrestling, dodging, biting, kicking, etc.) and pride in teaching a military skill also widely present. Additionally several dwarves were satisfied remembering improving discipline and/or observation. The effect of military training in clogging long-term memory with happy thoughts correlates with an increase in discipline, which is a common association between high-discipline dwarves suffering from low stress. No dwarves had negative long-term memories, despite some not liking warfare or not respecting military skills. A fairly reliable method to turn around unhappy dwarves using military training was noted, which will be discussed further below.
+
+## Other things
+
+All dwarves had access to masterwork clothing, walked past an indoor waterfall frequently, were able to acquire an item, read books, and walked past fine furniture frequently, but less than 25% of dwarves retained their thoughts about these things in long-term memory. Spending time with family and pets will do quite a lot to help reduce a dwarf's stress.
+
+## Stress increasers
+
+The median number of unhappy long-term memories across the sample of dwarves was only 1; most of the things that they were unhappy about in the long-term were things that would eventually be promoted to core memory: death, miasma, trauma, etc. Their other stress increasers were less than 1% of dwarves: being annoyed or irritated remembering being accosted by vermin; 1 dwarf was uneasy remembering becoming a parent; 1 dwarf was annoyed remembering drinking without a mug, which is suspected to have been a lingering long-term memory clogging their thoughts for several years; another was worried dwelling on not being able to help somebody and another was frustrated remembering the lack of traditions.
+
+## Mixed and/or variable effects on stress
+
+## Praying
+
+
+[...truncated...]

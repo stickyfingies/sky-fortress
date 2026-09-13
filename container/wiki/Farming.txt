@@ -1,0 +1,96 @@
+# Farming
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+General farming flowchart.
+
+Farming is the act of growing crops for food, alcohol production, cloth manufacturing, and paper making. While small forts can easily be sustained by plant gathering, hunting and trading, farming is vital to large settlements.
+
+Farming is done at a farm plot building bofp | Build->Workshops->Farming->Farm Plot, then drag over the area you want to build the plot on). Building uses no resources, and can only be done on soil or muddied rock. Mud-free stone will not allow the building of a farm plot on top. Farming requires the "Farming (Fields)" labor, and uses the Planter skill. Farm plots only display the kind of crops that they are able to grow when selected by clicking on the plot.
+
+Depending on where the farm plot is constructed, different crops may be planted. Farm plots built Above Ground are not suitable for Subterranean crops, and vice versa. Note that the attributes Inside, Outside are of no relevance. You can grow surface plants indoors by channeling out the roof above the desired plot and then constructing a floor bnf | Build->Constructions->Floor) over the open space. Doing this changes the tile from Dark to Light, despite there being a roof (you do not need to make the roof out of glass for this to work). A plot with mixed Light and Dark tiles may show plants as "available" when only a tiny fraction of the tiles in the farm are valid for planting them.
+
+Note that, although you can construct a farm plot anywhere there is either a soil floor or a mud covering, this doesn't always mean the seeds you have – especially imported ones – can be planted there. Not all crops can be grown in a given biome, and some biomes will prevent the planting of all above-ground crops. Even seeds you obtained as a result of plant gathering might not be plantable where you've chosen to put your farm, if they came from a different biome.
+
+The yellow warning message, No mud/soil for farm, Mud is left by water, is displayed on all above-ground tiles, regardless of whether the farm will function - this warning may be ignored. Tiles that actually lack mud or soil are excluded from the construction entirely, with a red warning message (either Blocked or Needs soil or mud). See the article on crops for details on the conditions needed to grow the available plants. 
+
+## Introduction to Farming
+
+## Building a farm
+
+Enough to feed 1 dwarf for 2 days!
+
+Mushroom farming
+
+First, select an area for your farm. Building a farm on a soil layer is easiest (farming in non-soil layers will require irrigation). Aboveground farms can simply be built on the surface (though this exposes your farmers to attack); subterranean farms will need to have a suitable area dug out underground. Once you've decided on a location, open the build menu and select Workshops, farming, and then Farm plot to build your farm. 
+
+To define the width and height of your farm plot, click the first desired corner, then the second, as you would build constructions like floors and walls. Keep your farms small – 2×2, up to 4×4, or so. Farms are surprisingly productive. You can always make more farms later if you run low on plants, and having several small farms lets you diversify your crops. (Each farm plot can only grow one kind of plant per season.) Now a dwarf with the Planters work detail (default set to "everybody does this", meaning any available dwarf will come) will come and prepare the plot for planting. 
+
+Once the farm plot has been built, you must select which crops to grow. Click on the farm - you will see a list of crops you can select to grow in the local biome and current season. Now click on the crop you wish to plant in that season. Instructing a plot to remain fallow during a particular season will tell dwarves not to plant in that plot during that season. Currently, unlike in real life, crop rotation is not necessary; soil productivity is only affected by fertilizing, and the same crop may be grown indefinitely without a decrease in performance, even without fertilizer.
+
+From the same menu, you can press check the box next to "Not set to fertilize", changing the text to "Set to fertilize". Fertilized crops produce larger stacks of plants, which can be useful to grow your seed supply early on and your food supply later on. You must have the appropriate seeds to plant a crop on a plot. To easily see how many of each seed you have, you can go to the y Labor menu, then click on the Kitchen tab, then click on Seeds.
+
+Since your dwarves require food, booze and clothing, you should set up a combination of plants that will supply all of these. Plump helmets are a good beginning crop for a first cave farm, and strawberries are a good choice for outdoor fields – both can be eaten raw, or brewed. Pig tails produce cloth, which will become important once your clothing starts to wear. Check the crops page for details on different seeds. Cooking plants destroys their seeds, so you should disable the cooking of plants in the Kitchen menu. Eating them, brewing them, or processing them through a farmer's workshop, quern, or millstone, will produce seeds.
+
+Help, my farmers won't farm! 
+
+ - Verify that your Planter work detail is set to either "Everybody does this" or "Only selected do this", and that in the latter case you have dwarves selected. If the selected dwarves are still not planting, try setting them to be specialised by clicking the green hammer / lock icon.
+
+ - Construction of farm plots also use the Planter job. If the work detail is set to "Only selected do this," ensure there's at least one Planter assigned.
+
+ - Verify that the farm plot has a crop selected for the current season. (Each season must be set up separately, and some crops only grow in certain seasons.)
+
+ - Verify that you have seeds for the chosen crop, and that those seeds are accessible to your farmers (not forbidden, locked behind a door, being carried across the map by one of your haulers, etc.).
+
+ - Verify that your farmers can reach your farm plot (no locked doors, disconnected stairways, etc.).
+
+ - Verify that your farm plot is acceptable. An underground plot that has been exposed to sunlight will never grow underground plants again. It may be necessary to remove the plot and rebuild it so that you can select aboveground crops to plant. Farm plots which are partially belowground and aboveground will never be fully planted. Additionally, some aboveground biomes (such as mountains and glaciers) are unsuitable for farming and will never grow crops.
+
+## Yield and fertilization
+
+Farm Size | Potash | Per Square
+1 (1×1) | 1 | 1.000
+2 (1×2) | 1 | 0.500
+3 (1×3) | 1 | 0.333
+4 (2×2) | 2 | 0.500
+5 (1×5) | 2 | 0.400
+6 (2×3) | 2 | 0.333
+7 (1×7) | 2 | 0.286
+8 (2×4) | 3 | 0.375
+9 (3×3) | 3 | 0.333
+10 (2×5) | 3 | 0.300
+11 (1×11) | 3 | 0.272
+12 (2×6, 3×4) | 4 | 0.333
+15 (3×5) | 4 | 0.267
+16 (2×8, 4×4) | 5 | 0.312
+18 (2×9, 3×6) | 5 | 0.278
+19 (1×19) | 5 | 0.263
+20 (2×10, 4×5) | 6 | 0.300
+21 (3×7) | 6 | 0.286
+23 (1×23) | 6 | 0.261
+24 (3×8, 4×6) | 7 | 0.292
+25 (5×5) | 7 | 0.280
+27 (3×9) | 7 | 0.259
+30 (2×15, 3×10, 5×6) | 8 | 0.266
+31 ( n/a ) | 8 | 0.257
+35 (5×7) | 9 | 0.257
+39 (3×13) | 10 | 0.256
+42 (2×21, 3×14, 6×7) | 11 | 0.262
+43 ( n/a ) | 11 | 0.262
+45 (5×9) | 12 | 0.267
+46 (2×23) | 12 | 0.261
+47 ( n/a ) | 12 | 0.255
+49 (7×7) | 13 | 0.265
+50 (5×10) | 13 | 0.260
+51 (3×17) | 13 | 0.255
+55 (5×11) | 14 | 0.254
+63 (3×21, 7×9) | 16 | 0.254
+75 (3×25, 5×15) | 19 | 0.253
+87 (3×29) | 22 | 0.252
+90 (9×10) | 23 | 0.256
+
+Each farm tile requires a single seed to be planted. Unfertilized farm tiles can produce a stack of 0-6 plants when harvested, depending upon the skill of the planter and random chance. Fertilizing a farm plot boosts production by up to 4 additional plants per stack each harvest. For unskilled planters, yield can be effectively doubled with the use of fertilizer. This can be particularly important early on, when your fortress's seed supply is limited, because those extra plants mean more seeds for planting next season. Many crops, like quarry bushes, are impossible to farm effectively in the beginning without fertilizer. Larger harvest stack sizes can also dramatically increase the efficiency of downstream industries; see the grower article for more discussion. To fertilize a farm plot, one needs potash, which is produced by processing ash. Each plot must be re-fertilized each season, and the fertilizer must be in place at the time the seeds reach maturity. Fertilizing near the end of the season will just waste potash. It does not matter whether the plot is fertilized at the time of planting. 
+
+
+[...truncated...]

@@ -145,7 +145,12 @@ async def main():
         #     holds files for is most useful when none is loaded, while `fort`
         #     means "this one" and has nothing to answer without one. So `fort`
         #     stays in the sweep below and must refuse like the rest.
-        ALLOWED = {'help', '--help', '-h', 'screen', 'gui', 'raw', 'forts'}
+        #     `doc` and `wiki` joined it for a different reason again: they
+        #     change nothing and read nothing out of the game. They are the two
+        #     documentations shipped in the image -- DFHack's own manual and the
+        #     cached game wiki -- and an agent that cannot look a tool up until
+        #     a fortress is loaded is worst off exactly when it is most lost.
+        ALLOWED = {'help', '--help', '-h', 'screen', 'gui', 'raw', 'forts', 'doc', 'wiki'}
         # The arguments that made three of these dangerous. `dfk build` and
         # `dfk apply` skipped their gated position lookup when handed explicit
         # coordinates and went straight to quickfort; bare, they would refuse
@@ -183,6 +188,19 @@ async def main():
         code, out = await dfk_done(await dfk('forts'))
         check('forts answers with no fortress, since that is what it is for',
               code == 0 and 'no fortress is loaded' not in out, f'rc={code}: {out.strip()[:80]}')
+        # The documentation pair. Their whole value is being readable before
+        # anything is loaded, so "exempt" has to mean they ANSWER here, not
+        # merely that the sweep skips them. `doc` is also asked about a tool
+        # this build does not have, because saying so is the thing it is for.
+        code, out = await dfk_done(await dfk('doc', 'autofarm'))
+        check('dfk doc answers with no fortress loaded',
+              code == 0 and 'IN THIS BUILD' in out, f'rc={code}: {out.strip()[:80]}')
+        code, out = await dfk_done(await dfk('doc', 'labormanager'))
+        check('and still says which documented tools this build does not have',
+              code == 0 and 'NOT IN THIS BUILD' in out, f'rc={code}: {out.strip()[:80]}')
+        code, out = await dfk_done(await dfk('wiki', 'Farming'))
+        check('dfk wiki answers with no fortress loaded',
+              code == 0 and 'farm plot' in out.lower(), f'rc={code}: {out.strip()[:80]}')
         # ...and the writers inside the allowlisted verb are gated too, but on
         # the WEAKER predicate -- which at the title screen means they are
         # ALLOWED. A press with no fortress loaded has no fortress to press

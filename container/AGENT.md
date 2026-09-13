@@ -105,6 +105,9 @@ about `dfk`, not about the game.
     dfk wait building x,y,z   let time run until that building is built, or
                     until it is plain it will not be -- and why, and what to run
     dfk run 5       let 5 days pass, then report what happened
+    dfk doc <tool>  DFHack's own page for one tool, and whether this build has
+                    it -- it documents tools it does not ship
+    dfk wiki <topic>  how the GAME works: farming, brewing, moods, trade
 
 Full list `dfk help`.
 
@@ -115,7 +118,13 @@ Full list `dfk help`.
 The second one is a **shell pipe**, not a DFHack command — `dfhack-run dfeval`
 does not exist. `p(...)` prints; `utils`, `json` and `argparse` are already
 loaded; you have all of `df.global.*` and `dfhack.*`, readable and writable.
-Tool docs are under `/opt/df/hack/docs/docs/`.
+**Two documentations, and they answer different questions.** `dfk doc <tool>` is
+DFHack's own manual for one tool — and it tells you whether this build actually
+has that tool, which the manual itself does not: it ships pages for tools that
+are not here, and they read exactly like the pages for tools that are. Believe
+the verb, not the page. `dfk wiki <topic>` is the game — farming, brewing,
+moods, trade, aquifers — which DFHack's manual never explains. Both take
+`-s <phrase>` to search.
 
 `$DFK_SCRATCH` is a directory of your own. Write throwaway scripts there and
 nowhere else — a `.lua` file in it runs as `dfhack-run <name>` for the rest of

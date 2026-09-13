@@ -1,0 +1,57 @@
+# Trade depot
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+A trade depot is a building that allows you to engage in trading with the caravans that arrive at your fortress. Trade depots can be created from almost any building material. Three materials must be used to build the trade depot, with the oldest* material chosen serving as the main material to determine color and "material" as labeled; the color is visible immediately upon confirming the construction order. 
+
+(* i.e. the first material created or imported on your map, by chronological order. )
+
+There must be at least 10 spaces between the depot and the edge of the map. They can be built on top of constructed floors and walls, allowing you to make a trade depot which is elevated above the surrounding land. Should they be deconstructed, the depot itself generates an implied walkable floor.
+
+The visiting merchant(s) always stands at the upper side of the center table of the depot, while the player's broker stands at the opposide lower side. Graphically, the left side of the depot will show the visitor merchants' trade goods, while the right side shows items the player is setting up to trade. If multiple merchants are at a single depot, the player will have the choice of who to trade with.
+
+## Depot accessibility
+
+Main articles: Depot Accessibility and Wagon Movement
+
+There is no visual indicator of wagon accessibility. For a tile to be “Wagon accessible” it must be navigable between both the tile and the depot and the tile and the map edge. If you are trying to constrain wagons to a certain path, only the desired path should be accessible. Warning: If the map has an extremely large amount of trees (Heavily Forested) there may not be any way for the caravan to get to your depot, unless you chop down a path for the wagons.
+
+Also note that traps, boulders (the natural kind), and tracks, will block wagon access (although not merchants with pack animals), so you cannot easily use them to defend your depot. (Boulders can be removed by smoothing (v-m) or constructing and removing a wall, bridges can serve as an alternative for tracks.)
+
+Wagons park next to the trade depot, and need a 'parking space' of 3×4 adjacent to the depot.
+
+Forbidding the trade depot (by forbidding any material used to construct it) will make it inaccessible to traders. If inaccessible during the arrival of the caravan, it will cause the wagons to bypass your location.
+
+## Depot building UI options
+
+Press bT to build a depot, which occupies a 5x5 area. Click on the depot to gain access to the following options:
+
+## Move goods to/from depot
+
+This command becomes active when a caravan arrives on your map (and stays active until for all caravans the announcement that they are packing there things is made). This screen menu is similar to the stocks menu (k - Stocks). This is where you select what items you want to trade with the caravan: ticking an item will generate a task for your dwarves to pick it from whatever stockpile it is stored in and move it over to the Trade Depot, and once there it will be available for trading; unticking items will make them no longer available for trade, and generate a task for your dwarves to move them back to the proper stockpile. If you have particular items you want to sell to the caravan, you can search for them. This is convenient if you want to export all your prepared meals or finished goods. Also shown is the culling on mandate option. The move to depot screen will not show things that violate an export mandate. By pressing , it will change to Ignoring mandates, and you can select banned items for export. For example, if your mayor has a mandate banning the export of iron, this screen will hide bins that contain iron items. By changing this option, all iron items will be shown.
+
+Items stored in bins, bags or barrels will be shown under the category of their respective containers, not under the category of the items themselves. For instance, if all of your gems are stored in a wooden bin, no "gem" category will appear in the move goods menu; the gems will be found under "bins." It is not possible to move these items individually. To bring them to the trading depot, you must select the entire container. 
+
+Also for some stock categories, ie. seeds and "leaves and fruit", there is no category in the interface to move these goods to the trade depot. Meaning the only way to bring such items to the depot is if they are within a container (ie. bag or barrel), allthough traders might bring these items without any containers (only non-tree seeds will be brought by traders within a bag).
+
+Items stored in bins can be traded individually once they have been brought to the trading depot. Items stored in bags/barrels can only be traded as a whole. This is also true of the merchant's wares.
+
+After selecting items and exiting the screen, jobs will be queued to move the items to the depot. By default this hauling job (trade good hauling) is done via the "Haulers" work detail, but a custom work detail for only trade good hauling can be created. Standard work detail/labor rules apply for whether a dwarf is allowed to do trade good hauling with the standard work details (and settings) this means that basically all non-specialized dwarves will do trade good hauling. Note that trade good hauling takes precedence over most other tasks (and dwarves might even drop items they are currently hauling to do some trade good hauling). Furthermore children can be drafted to do trade good hauling as chore (and is activated by default). Items that have not been moved will show , while those that have been brought to the depot and are ready for trade will be marked as .
+
+Items selected for trading will remain at the depot until the caravan leaves. Alternatively you can select the item again. Once no longer required at the depot, items will be available for use or hauling to stockpiles as normal. If you don't want all the items to be returned to their stockpiles, you can optionally forbid them at the very bottom of the depot menu. 
+
+Bins (which contain items and where the bin is no longer marked for trading), which are in the trade depot and are not currently assigned to a stockpile (eg. because the bin was either purchased or has been deselected in the move goods menu) will be assigned to any stockpile, which allows bins with the contains items to be stored there, regardless of any stockpile links and whether the stockpile can take from anywhere or not, if any such stockpile exists and has still space the bin will be assigned to any such stockpile. Only bins, which are in the trade depot and are either forbidden or cannot find a stockpile, which allows bins, the contained items and has still space, will remain in the trade depot. Other items (and empty bins) in the trade depot on the other hand do respect the aforementioned stockpile settings (allthough empty bins in the trade depot can be assigned to stockpile). (Note: whether burrow settings of stockpiles in burrows can affect the assignment of bins in the trade depot to a stockpile or not has not been tested yet).
+
+Notes: 
+
+ - The time it takes to open the move screen is directly correlated to the amount of items in different tiles (as for each such tile a path from the tile with the item to the trade depot is computed upon opening the screen). Meaning the duration until the screen opens can be considerably speed-up by forbidding (via the stocks menu) the thousands upon thousands of loose boulders strewn about in the fortress prior to clicking the move goods to/from depot button (just don't accidently also forbid the building material of the trade depot).
+
+ - The reference, who did bring an item to the trade depot, will be saved as long as the items stays in the trade depot (and will be used, if traded, to determine, whether an export ban violation did happen). Items in bins do not get such a reference, if they are sold. Also items brought by the traders do not get a reference when bought. And items in the trade depot do not get there reference updated (or changed), if they are selected in the move goods to the trade depot menu (as they are already in the trade depot).
+
+ - Bins, which are forbidden and in the depot, while they are flagged for trading, will not have the flag (that they are traded) removed, when all the merchants have left.
+
+ - Items, which are in bins and sold in a transaction/trade (without the bins themself being sold in that trade), are added to the bottom of the trade depot in the order they did appear in the trade screen when the trade was issued (and ie. not the order of the item id or the order the items were selected for the trade).
+
+
+[...truncated...]

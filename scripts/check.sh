@@ -94,6 +94,11 @@ tier1() {
     # not sudo's.
     step "the line between the agent and the harness" \
         in_image --user root "$IMAGE" python3 /app/test_agent.py
+    # As `agent`, which is who reads the docs; the image's default user is the
+    # game. No fortress and no running game: both verbs are documentation, and
+    # that they answer without one is part of what is checked.
+    step "the agent can find DFHack's manual and the game wiki, and is told what this build lacks" \
+        in_image --user agent "$IMAGE" python3 /app/test_docs.py
 }
 
 tier2() {

@@ -1,0 +1,72 @@
+# Siege
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+Brutal battle during a small siege.
+
+"Siege" in other Languages Dwarven : | zokun Elven : | thima Goblin : | etosp Human : | rislu
+
+For catapults, ballistae, and bolt throwers, see Siege engine.
+
+Sieges are large-scale assaults on your fortress by other civilizations, and a step beyond ambushes. Sieges are drawn from moving units advancing towards the fortress, whether from an army, a bandit group, or a necromancer's tower. They are announced with a full-screen message that differs depending on the attacking race, and the main screen showing the SIEGE tag at the top for the duration of the siege. In the premium version, it looks like this:
+
+A siege's objective is to exterminate every dwarf in your fortress, or die trying. It is possible to be sieged by all civilized races, with the exception of kobolds and subterranean animal people; these two never go beyond ambushes. Enemy civilizations will begin to send sieges against your fortress once its population reaches 80 members, with the exception of the undead, who may attack at any time.
+
+Caravans will not arrive at an already-besieged fortress, but will, unfortunately, arrive if a siege is not broken quickly enough - it is possible to miss out entirely on a civilization's caravan for the year this way. Even if they do arrive before the siege, the attackers may kill them or chase them off if they can reach them. Consider this when deciding how you set up your trade depot and how heavily reliant your economy is on imported goods.
+
+A civilization will be unable to lay siege if it can't reach your fortress site, that is, armies need to physically move to the location of your fortress; they are normally allowed a 30-tile radius of interaction (towers have 10 tiles), beyond which sieges are impossible. Specifically, you will never get sieges if you embark on an island, or in a valley which is completely surrounded by mountains. If you want to make sure that a certain civilization will be (in)/capable of laying siege to you, then look at the "neighbors" view of the embark site finder when selecting your fortress site.
+
+## Structure of a siege
+
+ - Siege forces usually consist of a single general or commander (sometimes labeled "Master") and several "squads". Using the goblins as an example, each squad consists of several goblins of one military class (swordsman, lasher, etc.), and often one "squad leader" (typically an Elite or better, which need not be the same class as the squad being led).
+
+ - Occasionally, a squad will be mounted – this means each of its members will be riding a suitable creature, though the creatures typically vary between squads. The squad leader can be mounted, even if their squad is not. These mounts can change the combat dynamics, since some can fly, are building destroyers, or have substantially different combat traits from their riders. For more info on mounted units, and the fun they can unleash upon an ill-prepared defender, see: Mount.
+
+ - Invaders can bring battering rams, which will destroy trees and constructions.
+
+ - Sieges may have one or more squads of Siege Engineers, typically Trolls or blind cave ogres, who carry 20 rock blocks per engineer. They will construct stairs and floors to bridge moats and climb on-top of walls and towers.
+
+ - Sieges may have one or more squads of miners, typically Trolls, who carry a large pick. They will dig through floors and walls, including both constructed walls and natural stone, in order to breach the fortress. The speed of their digging is significantly slower than dwarves, and the material of the wall will affect their digging speed. For constructed walls, it's calculated similar to a blunt force attack on the wall, so a reinforced wall with steel will last even longer than one reinforced with copper.
+
+ - Invaders will avoid traps that they have observed being sprung and automatically reset, such as weapons traps. If a cage trap captures an invader, his fellow attackers will attempt to free him from the cage. If one or more invaders flee and successfully escape the siege at the end of the attack, their knowledge of the traps will persist into the next siege that attacks, so it is suggested to tear down and rebuild traps in a new location in between sieges.
+
+ - Invaders can climb walls and pits. This can be quite fun if your fort defense relies on the same kinds of walls and pits as previous versions.
+
+ - In the pause menu, your retiring option will change from "retire your fortress" to "succumb to the invasion". Choosing this option will lead to the siege succeeding and the dwarves being killed.
+
+ - After being sufficiently "successful" at defending against the siege (killing sufficient attackers, waiting them out, or some combination thereof), the attackers will retreat. All of the remaining squads and groups will head for the map edges and leave, typically favoring the edge they entered from. Once all of the remaining attackers have decided to retreat, the SIEGE tag will go away.
+
+ - It is possible to have multiple sieges at the same time. If the attacking civilizations are at war with each other, they will start to fight with each other as well.
+
+ - You can turn off sieges and megabeasts altogether by changing "civilizations can attack" and "megabeasts can attack" to NO in the difficulty settings.
+
+ - Depending on how your fortress is set up, winter can be the worst time for a siege due to any outside water being frozen. If your fortress is surrounded by a moat, or is meant to be blocked off by water in some way, your enemies will simply walk over the ice and climb over any walls into your fortress.
+
+## Difficulty
+
+Main article: Difficulty
+
+On normal difficulty, the intensity of enemy attacks directly corresponds to your fortress's title. Once sieges are possible, 25% of invasions will be sieges instead of ambushes. On hard difficulty, the trigger conditions for enemies are roughly halved, allowing more invaders to attack earlier. The frequency of sieges instead of ambushes increases to 50%.
+
+By default, a max of 120 soldiers and 40 monsters can attack your fortress during a siege.
+
+Fortress Title | Pop | Created Wealth | Exported Wealth | Invaders Ω | Outpost | - | - | - | None Ω | Hamlet | 20 | 5,000☼ | 500☼ | Ambush only Ω | Village | 50 | 25,000☼ | 2,500☼ | " " Ω | Town | 80 | 100,000☼ | 10,000☼ | Sieges (10 regulars) Ω | City | 110 | 200,000☼ | 20,000☼ | Sieges (40 regulars, 5 monsters) Ω | Metropolis | 140 | 300,000☼ | 30,000☼ | Sieges (120 regulars, 40 monsters) | Pop | Created Wealth | Exported Wealth | Invaders - | - | - | None 15 | 2,500☼ | 250☼ | Ambush only 30 | 12,500☼ | 1,250☼ | " " 40 | 50,000☼ | 5,000☼ | Sieges (20 regulars, 1 monster) 55 | 100,000☼ | 10,000☼ | Sieges (60 regulars, 10 monsters) 70 | 150,000☼ | 15,000☼ | Sieges (120 regulars, 40 monsters)
+
+## Goblin sieges
+
+We hear the drums, they are coming...
+Art by ncorva
+
+A vile force of darkness has arrived!
+
+Formerly, the tactics used by the goblins were no more sophisticated than charging in an open march toward your fortress, and attempting to kill your dwarves; however, as of version 53 (also known as the siege update), their tactics are much more varied. Goblin sieges often include groups of trolls and beak dogs, but may also include things like ogres, or cave dragons (along with some other "Subterranean" and evil "Fantasy" creatures), that can break buildings and smash workshops. Trolls in particular are especially problematic, as they are able to wield great picks to dig through your defenses (and to tunnel through the ground if need be), as well as carrying blocks they can use to bridge over your moats and open otherwise unavailable avenues for attack. Goblins may also bring fighters belonging to other races (previously kidnapped as children by snatchers), and if you're really lucky, they may be commanded by something particularly fun. Goblin sieges usually involve mounted squads, some of which can fly over whatever defenses you might have set up to stop them, and battering rams, which they can utilise against your defenses.
+
+Interestingly, the goblin civilization lacks the [SIEGER] token, while large-scale attacks by them nevertheless activate the SIEGE state. This suggests that the token doesn't regulate the overall ability to send out sieging forces, but merely enables large attacking forces to set up camp and try to wait out a fort – the behavior often seen in human sieges – instead of charging in blindly like a pack of fools (THIS INFORMATION MAY BE OUTDATED AS OF V53). Goblins are also the only race who can siege your fortress without their civilization being explicitly at war with your own, presumably because their evil nature makes them disregard diplomacy entirely.
+
+## Elven sieges
+
+An ambush! Curse all friends of nature!
+
+
+[...truncated...]

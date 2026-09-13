@@ -1,0 +1,69 @@
+# Trading
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+Trading in Dwarf Fortress allows your dwarves to trade with other friendly civilizations. They can barter their excess goods for items they need, possibly even items they can't otherwise acquire for themselves. Trade can make up for the lack of industries you neglected or don't find interesting, provide resources that aren't available where your dwarves settled, replace key tools you lost or accidentally destroyed, and allow you more freedom in selecting starting gear and skills at embark. Trading generally begins in the first autumn after establishing your fortress, with the arrival of the dwarven caravan from your home civilization.
+
+Trader is the generic term used at your trade depot to refer to your fortress representative (usually your broker, although it can be anyone else in a pinch) when dealing with merchants in a visiting caravan. As a profession, the term applies to visiting merchants and dwarves whose highest skill is Appraiser.
+
+To trade at all, you will need a trade depot and peaceful relations with at least one civilization that can reach your site. Appointing a citizen as a broker is not strictly necessary but is very helpful. Newly-founded fortresses begin the game at peace with their home civilization and will generally have at least that one trading partner each year, unless the parent civilization is dead or dying, or simply can't reach your site due to intervening mountains or open water. A civil war in your home civilization will also stop trade with them. Trading with your home civilization is quite important, as being visited by their caravans is part of attracting immigrants after the first two waves. Trading can occur earlier than normal, as well as be strengthened between settlements, if the player sends a messenger to a settlement that is on peaceful terms with the player's fortress, and if that settlement is able to trade overall. Once a caravan arrives, the announcement will tell the player how good the relations are between their fortress and the one they're trading with.
+
+Graphically, merchants will always appear in white clothing.
+
+## Trading flowchart
+
+Suggested trading procedure
+Arrive at fortress location
+Create goods | Build Trade Depot
+Check depot is accessible
+Wait for caravan
+Set goods to be traded | Wait for caravan to arrive at depot and merchants to finish unloading | Wait for the diplomat (if any) to reach your leader
+Wait for goods to be hauled | Turn your leader's labors off so they don't get distracted
+Conduct meetings with the diplomat
+Request trader at depot
+Turn your trader's labors off so they don't get distracted
+Trade
+Turn trader's and leader's labors back on
+Retrieve bins from depot to reuse
+
+## Trade depot
+
+ToggleA Trade Depot
+
+Main article: Trade depot
+
+Building a trade depot is a prerequisite for trade with caravans that arrive at your fortress. If traders can't access your trade depot when they show up, their caravans will simply bypass your fortress that year. While it may be convenient to build a depot outside at first, it is usually a good idea to move it inside, or secure it with walls, bridges and other fortifications, to protect incoming caravans and your goods from thirsty animals, thieves, and goblins.
+
+Everything that is on your map belongs to you, except:
+
+ - the items that are on merchants' animals and wagons
+
+ - the items that are in the trade depot and flagged for trading (they might belong to the caravan until they are moved out of it)
+
+ - items worn by creatures that are not citizens of your fortress (initially forbidden, but can be claimed via unforbidding and dumping them)
+
+## Trading
+
+ToggleTrading screen
+
+Before you can begin trading, you need to designate what goods to trade and have the fortress's representative trader located at the trade depot. Select the trade depot and then click either "Broker requested at depot" or "Anyone requested at depot" if you have no broker noble assigned. Be aware that without an assigned broker, it's likely a random, probably unskilled dwarf will volunteer to conduct the trade. Next click "Move goods to/from depot" to be presented with a list of all items in your fortress that belong to you. Mark the goods you want to sell --insert clever advice--, and your dwarves will begin moving them to the depot. If you are unsure about which goods are in which containers, clicking the bin or barrel within the menu will show every item that is stored inside, along with its perceived value (using your broker's Appraisal skill). However, individual items cannot be marked if they are in a container. Note that during this step, we are just moving the goods physically to the trade depot, and that containers like barrels and bins must be moved with all of their contents (although for bins you will have an opportunity to specify which contained items you wish to trade).
+
+Once the trade goods are moved to the depot and your trader has arrived, select the depot again and finally click the "Trade" button to enter the trade menu. In the trade menu, select the items to offer from the right and the desired items from the left. All caravans have a weight limit which cannot be exceeded (during trading, but it is possible to have a caravan exceed the weight limit after trading, ie. due to sold animal children growing up shortly afterwards), and the allowed additional weight is displayed in the lower left corner. If your trader has sufficient Appraisal skill, the value of all items will be displayed with reasonable accuracy. Once the proposal is ready, click the "Trade" button to propose the trade; merchants will not agree unless they make adequate profit. Clicking the "Offer as gift" button instead will make a gift of the selected items. Items from outside the embark area cannot be offered as gifts.
+
+The amount of acceptable profit is determined by the trader's skills and the merchant's mood, described below. Merchants may attempt to propose counteroffers if they do not accept the proposal, which can then be accepted, rejected, or further amended by the trader. A Trader Profit listed in red will always be rejected (if all items in the proposed trade are correctly appraised). If on the other hand the Trader Profit is listed in green rather than yellow or red the trade will always be accepted (unless unacceptable goods are offered in the trade). Take note that the latter is also true, if the goods traded are not properly appraised (ie. for some goods only an estimated value is given, expressed a tilde before the value), a profit shown in green will always be accepted. But if at least one item being selected (either for selling or buying) has either a preceding tilde or trailing question mark, then the displayed color of the trade will be the following:
+
+a) the color will be displayed in red, if the calculated merchant profit is negative (either according to your traders value estimate or according to the "real" value, if the trader would have appraised all items precisely),
+b) the color will be displayed in green, if the merchant would accept the trade and the color is not displayed in red (due to the calculated profit of your trader yielding a loss for the trader as the trader did not appraise all items in the trade precisely) and
+c) the color will otherwise be displayed in yellow.
+
+The above means that if any selected items in a trade is only given with an estimated value, then the merchant could possibly accept a proposed trade, allthough the profit is displayed in red, as the merchant will always accept a trade (assuming the proposed trade does not contain an unacceptable item) if the merchant profit is at least 50% (according to the "real" value).
+
+With more experienced traders and pleased merchants, even marginally profitable trades can be successful, and counterproposals can be rejected safely, possibly offering the same trade again (but if the same trade is proposed again directly after refusing the counterproposal, then the chance of another counterproposal seems to be greatly increased). Note however that a low profit margin for the traders may not be desirable - it has been suggested that both export and profit numbers influence the size of next year's caravan and, in the case of the dwarven caravan, immigration numbers. If a high-ranking and respected leader is at your fortress, merchants arriving to trade will bring better goods.
+
+Note: Goods brought by caravans rarely have base quality higher than superior, and decorations on a good rarely exceed superior as well.
+
+Note if you give or trade away an artifact, you will receive a special notification:
+
+
+[...truncated...]

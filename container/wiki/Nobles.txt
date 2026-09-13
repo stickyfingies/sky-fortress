@@ -1,0 +1,101 @@
+# Noble
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+"Noble" in other Languages Dwarven : | rîthol Elven : | ramu Goblin : | dösta Human : | hal
+
+Nobles and administrators are dwarves elevated to a position of rule over your fortress. Administrators perform a useful, specific task or duty unique to their position, such as managing work orders, trading with merchants, commanding military positions, or even stocks recording. An expedition leader or a mayor provides a critical happiness bonus to unhappy and stressed dwarves, who will yell at or cry on "someone in charge", and is also responsible for interacting with outpost liaisons.
+
+Certain offices are automatically elected by your fortress's citizenry, rising to ranks mostly outside of the player's control, while most administrators can be directly appointed by the player, and can be promoted, demoted and replaced at any time. Administrators are colloquially known as "utility nobles", and internally both are a type of position.
+
+Developed fortresses are offered the privilege of elevating a dwarf to a noble title, allowing the dwarven caravan the luxury of trading with high-capacity wagons. This is an optional victory goal of Fortress mode, and a fortress that chooses this path and produces enough wealth will see their chosen noble climb the echelons of society, all the way to attracting the reigning monarch.
+
+Higher-rank office-holders, such as nobles and the mayor, can make demands and set legally-binding mandates, which, if not met, will upset them, such that they will punish your dwarves for "oath-breaking" if the fortress has an active justice system. They are also well-aware of their social statuses and often want expensive, well-furnished rooms and other personal possessions, such as cabinets and armor stands, and some of them are pretentious and do not want a lower-rank dwarf to have a better room than them.
+
+If a noble is too much of a problem and cannot be fired, it may be possible to arrange an unfortunate accident for them. Be careful, though, the death of a leader, especially a popular one like an elected mayor, may cause grief among the general populace, and may have additional consequences due to how leaders are chosen. Hereditary noble titles are not succeeded by dwarves in your fortress. A fortress lacking a mayor or an expedition leader will be temporarily unable to appoint new administrators manually until a new dwarf takes office.
+
+It is possible for some of your dwarves to hold noble titles over other sites in the dwarven kingdom. These dwarves are still capable of issuing mandates in your fort, however, and demand the same sort of privileged treatment as any other noble. There is no further benefit to having multiple land-holders, so in the event you happen to have multiple barons or similar, it may be more productive to remove the noble whose title is not linked to your fortress in order to avoid the unnecessary hassle with mandates and demands. Note that office-holders, whether elected or appointed, cannot be peacefully exiled, as they are presumably in charge of the emigration orders in the first place.
+
+Outside your fortress, positions such as the general and outpost liaison are also types of administrators that attend to national affairs, answering to the monarch of each dwarven civilization. Humans, elves and goblins have nobles of their own, with some of the positions of their civilizations being exclusive to them, such as human law-giver and elven druids. Humans and goblins are able to procedurally generate their government during world generation, with law-making officials able to create new positions for any number of reasons. While civilized, kobolds and subterranean animal people have no need for nobles or organized governments.
+
+## Menu
+
+The nobles and administrators menu n, displaying a variety of positions. Those with room requirements are fulfilled, while the Mayor has a pending mandate.
+ The Nobles and administrators menu, opened with n menu button, contains a list of the noble and administrator positions of your settlement. At the top is a description section, which may change to provide detail when hovering over different elements.
+
+Each list entry contains the following columns (from left to right):
+
+ - The name of the position or the land name (like barony), with the name of the related squad below, if applicable.
+
+ - Button to change the current holder of the position, if applicable.
+
+ - An image of the current holder of the position, if there is one.
+
+ - The name and profession of the current holder of the position (usually their profession is the position title), or VACANT or NEW if there is none.
+
+ - Button to give symbols to the noble. This gives the position holder an item, which is given a name at this time if it did not already have one.
+
+ - The current and required Study/Throne Room, Bedroom, Dining Room, Tomb, and Furniture for the position.
+
+ - Any mandates set by the noble.
+
+ - For the bookkeeper, the desired stocks display precision.
+
+## Triggers
+
+An expedition leader will be automatically selected at embark. With an expedition leader, the following positions can be assigned: bookkeeper, broker, chief medical dwarf, hammerer, manager, militia commander, and sheriff. With a militia commander, militia captains can be assigned to lead other squads.
+
+Once the fortress population reaches 50, a mayor will be automatically elected (replacing the expedition leader). Once a mayor has been elected, the captain of the guard (replacing the sheriff) and dungeon master positions can also be assigned, in addition to those available with an expedition leader.
+
+Landholding nobles have triggers defined in the difficulty settings. The default requirements are listed below.
+
+ - Population - Minimum population required for this position to become available.
+
+ - Created Wealth - Minimum created wealth for this position to become available.
+
+ - Exported Wealth - Minimum exported wealth for this position to become available.
+
+Land Holder | Population | Created Wealth | Exported Wealth
+Baron | 20 | 100k | 10k
+Count | 20 | 200k | 20k
+Duke | 20 | 300k | 30k
+
+The general arrives alongside the monarch (except when a fortress citizen or resident inherits the monarchy ).
+
+## Needs
+
+Below are the room demands made by each position. For details on room values, see: Zone quality and value. It also lists the number of chests, cabinets, weapon racks, and armor stands they demand. Finally, it shows the maximum number of demands and mandates they can issue at any given point.
+
+Position | Quarters | Dining Room | Office | Tomb | Chests | Cabinets | Racks | Stands | Demands | Mandates
+Baron | 4 Decent Quarters | 4 Decent Dining Room | 4 Decent Office | 4 Tomb | 2 | 1 | 1 | 1 | 2 | 1
+Bookkeeper | 0 — | 0 — | 1 Meager Office | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Broker | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Captain of the Guard | 3 Quarters | 3 Dining Room | 3 Office | 0 — | 1 | 1 | 1 | 1 | 0 — | 0 —
+Champion | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 1 | 0 —
+Chief medical dwarf | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Count | 6 Great Bedroom | 6 Great Dining Room | 6 Throne Room | 6 Mausoleum | 3 | 2 | 2 | 2 | 3 | 2
+Diplomat | 6 Great Bedroom | 6 Great Dining Room | 6 Throne Room | 0 — | 3 | 2 | 2 | 2 | 3 | 0 —
+Duke | 7 Grand Bedroom | 7 Grand Dining Room | 7 Opulent Throne Room | 7 Grand Mausoleum | 5 | 3 | 3 | 3 | 5 | 3
+Dungeon master | 3 Quarters | 3 Dining Room | 3 Office | 0 — | 1 | 1 | 1 | 1 | 0 — | 0 —
+Expedition leader | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+General | 3 Quarters | 3 Dining Room | 4 Decent Office | 1 Grave | 2 | 1 | 3 | 3 | 2 | 0 —
+Hammerer | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Manager | 0 — | 0 — | 1 Meager Office | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Mayor | 4 Decent Quarters | 4 Decent Dining Room | 4 Decent Office | 0 — | 2 | 1 | 1 | 1 | 2 | 1
+Militia captain | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Militia commander | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 — | 0 —
+Monarch | 8 Royal Bedroom | 8 Royal Dining Room | 8 Royal Throne Room | 8 Royal Mausoleum | 9 10 | 5 | 5 | 5 | 9 10 | 5
+Outpost liaison | 6 Great Bedroom | 6 Great Dining Room | 6 Throne Room | 0 — | 3 | 2 | 2 | 2 | 3 | 0 —
+Sheriff | 2 Modest Quarters | 2 Modest Dining Room | 2 Modest Office | 0 — | 1 | 1 | 1 | 1 | 0 — | 0 —
+
+## Notes
+
+This shows various notes for each position taken from the raws.
+
+ - # - lists whether one or more dwarves can have this position. Duke/Count/Baron don't have a number listed, but each fortress can only have one.
+
+ - Squad - Lists the number and type of dwarf that this position leads.
+
+
+[...truncated...]

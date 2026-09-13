@@ -1,0 +1,89 @@
+# Strange mood
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+This article or section contains minor spoilers . You may want to avoid reading it.
+
+A dwarf losing ownership of his mind.
+Artwork by Zippy
+
+Periodically, individual dwarves are struck with an idea for a legendary artifact and enter a strange mood. Dwarves which enter a strange mood will stop whatever they are doing, and pursue the construction of this artifact to the exclusion of all else – they will not stop to eat, drink, or sleep; pretty much the only thing that can pause a "moody" dwarf is giving birth, after which they will immediately get back to making the artifact. If they do not manage to begin construction of the artifact within a handful of months, they will go insane and die (one way or another) soon afterward.
+
+Any creature with the [STRANGE_MOODS] token is able to enter strange moods in history and fortress mode, though, by default, this ability is unique to dwarves.
+
+## Overview
+
+Once your fortress has at least 20 dwarves, occasionally one of them will be struck by a "strange mood". These largely random events will be seen as an announcement, but will not pause the game.
+
+A dwarf struck by a strange mood will seek an appropriate workshop, immediately claim it for the duration of the mood, attempt to collect the materials to create their artifact of choice, and, once those have been collected, proceed to do so. Depending on the exact mood (see types of moods, below), both the workshop and the artifact are based on the highest "moodable skill" of that dwarf (see "Skills and Workshops", below).
+
+At the end of this process, if successful, the dwarf will usually gain a large amount of experience in one skill, and then return to life as normal, but usually now with much greater skills. The "possessed" mood is the exception to this rule, as it does not grant any experience upon completion.
+
+A dwarf cannot be struck by more than one mood in their lifetime.
+
+## In fortress mode
+
+Information from a forcefully claimed workshop.
+
+ - The game will announce that the dwarf has entered one of five different types of strange moods. The types of moods are listed below. While in a mood, a dwarf will display a blinking exclamation point (see status icons).
+
+ - For the duration of the mood, the dwarf will claim a workshop related to the skill that the mood affects (not all skills are eligible), kick out any dwarf who was using it (aborting the current job), and render it otherwise unusable until the mood has ended. If a moody dwarf does not claim a workshop, it is because the appropriate workshop either does not exist or is inaccessible (e.g. due to being outside of the dwarf's assigned burrows, or simply being behind a locked door). (See skills and workshops below to determine which workshop(s) might be required.) A moody dwarf will not be able to build a needed workshop; another dwarf with the appropriate labor designation must do so for them, if one is necessary. Furnaces are also counted as a workshop.
+
+ - After claiming a workshop, the dwarf will set about collecting the required materials for their artifact (while respecting burrow restrictions, if assigned to an active burrow). If the dwarf remains idle inside the workshop, it's because they cannot find the right material. Reference the demands section to determine what may be required. Important Note: They will only collect these materials in the order that they require them. In other words, you have to determine where they are on the list of required materials and then provide the next one before they will continue collecting other materials.
+
+ - Once all materials have been gathered, the game will once again pause and center, and the moody dwarf will begin construction. Upon completion, the dwarf will create a semi-random artifact related to the skill affected and gain several levels in that skill (unless the mood type is possessed). See the skills and workshops for information on which skills can be gained, or the artifacts created section for more details on the artifacts themselves.
+
+ - While you have some control over the skill the dwarf uses, and so some (but less) control over the type of artifact created, and (with some effort) the materials used, you have no control over which dwarf is struck by a mood, nor the type of mood that strikes them, nor the specific type of artifact created.
+
+ - The conditions necessary for a strange mood to occur have been fully understood due to a disassembly of the game; see below for the exact mechanics.
+
+## In world generation
+
+Long before your seven dwarves embark on their adventure, non-player dwarves may also be struck by strange moods during world generation, albeit these are treated more abstractly. These strange moods may also fail, not producing an artifact and leaving the dwarf insane. When successful, these events are a primary source of non-player artifacts that are scattered across the outside world when the world generation ends. They have the same properties and quality as any artifact your fortress can produce, and may be stolen or pillaged just like any other non-player artifact (see Mission).
+
+## Skills and workshops
+
+If struck by a Fey, Secretive or Possessed mood, the workshop and artifact will be based on the highest "moodable skill" that a dwarf possesses. Not all skills are moodable. Fell and Macabre moods will either claim a butcher's shop and use Bonecarving, or a tanner's shop and use Tanning (see Types of moods, below).
+
+Highest skill | Workshop required
+Armorsmith | Metalsmith's forge (or Magma forge )
+Bone carver | Craftsdwarf's workshop
+Bowyer | Bowyer's workshop
+Carpenter | Carpenter's workshop
+Clothier | Clothier's shop
+Engraver | Craftsdwarf's workshop
+Gem cutter | Jeweler's workshop
+Gem setter | Jeweler's workshop
+Glassmaker | Glass furnace (or Magma glass furnace )
+Leatherworker | Leather works
+Mason | Stoneworker's workshop
+Mechanic | Mechanic's workshop
+Metal crafter | Metalsmith's forge (or Magma forge )
+Metalsmith | Metalsmith's forge (or Magma forge )
+Miner | Stoneworker's workshop
+Stone carver | Stoneworker's workshop
+Stone crafter | Craftsdwarf's workshop
+Stonecutter | Stoneworker's workshop
+Tanner | Leather works
+Weaponsmith | Metalsmith's forge (or Magma forge )
+Weaver | Clothier's shop
+Wood crafter | Craftsdwarf's workshop
+ | Craftsdwarf's workshop
+
+A dwarf will claim a workshop according to their highest applicable skill. If not possessed, completion of the artifact grants 20,000 experience in that skill. This will transform a previously unskilled dwarf to one of Legendary status. The table to the right describes all applicable skills and their potential workshop requirements – there are only 20 skills that determine the workshop and that can be affected by a mood (sometimes referred to as moodable skills.) If a dwarf does not possess at least one of the moodable skills listed to the right, they will take over a craftsdwarf's workshop and gain one of bone carver, stone crafter, or wood crafter skills, producing an artifact craft.
+
+When selecting the desired mood skill, only the level itself is checked, and if the highest level found is shared by multiple skills, then one will be selected randomly. 
+
+This fact can be utilized to maximize the possibility of getting a dwarf with the specific skill you want: since non-moodable skills are ignored, whenever possible make sure that each dwarf's highest moodable skill is one of those you want. Have all your peasants, farmers, non-professional military and other dwarves without any moodable skills do one job each in the skill(s) you most want; if a "dabbling" skill is the highest moodable skill they have, that is the skill that will be used. Guildhalls related to moodable skills may both help and hinder, as demonstrations will increase skill levels without any jobs being done.
+
+Scholars may discuss mechanics as part of their work and gain a small amount of experience in it. This is the only skill that scholars discuss that is moodable.
+
+## "Best" skills
+
+Some skills produce generally useful and valuable items, and others produce only trinkets or jewelry. While what is considered "best" is very subjective, the moodable skills can be broken down into tiers of relative utility, based on the potential artifacts created and the needs and goals of a fortress.
+
+Note that, in addition to an artifact, the mood will raise the dwarf to Legendary in the chosen skill (except for "possessed" moods); often, this high skill level is (from a practical standpoint) far more valuable than the artifact produced, so you might consider trying to push poorly-trained dwarves towards moodable skills you have a need for, hoping they are struck by a mood.
+
+
+[...truncated...]

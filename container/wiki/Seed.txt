@@ -1,0 +1,90 @@
+# Seed
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+Looking for information on world generation seeds? See Advanced world generation.
+For information on seed management, see How do I manage my seeds and crops?
+
+Seeds are used in farming to grow crops - some can be used to make oil. They can be stored in bags (100 seeds per bag), which can in turn be stored in barrels or pots (10 bags per barrel/pot). Different seeds generally can't be mixed within a bag, so storing seeds of 10 different types requires 10 (or more) different bags (though a bug does cause dwarves to combine seeds occasionally).
+
+Seeds can be brought on embark, obtained by trading, or be produced from plants acquired by plant gathering (or growing the respective crops). When a plant is eaten or used in brewing, milling or plant processing, it leaves one or two plantable seeds (see below for details). The exceptions are valley herb and kobold bulb, which will not leave behind seeds after processing. Cooking plants in a kitchen never produces seeds.
+
+Tree seeds cannot currently be planted, though a few varieties, such as macadamias and walnuts, are edible or cookable. Some seeds do not have a sprite assigned to them. 
+
+However, presently dwarves will rather starve than eat a seed raw.
+Sadly, some seeds are completely worthless, based on them being unfarmable, inedible, and un-processable. For the moment these can be dumped/sold freely.
+
+## Seed List
+
+Seed type | Graphic | Edible Raw | Cookable | Farmable | Vermin Edible | Oil Seed | Raws/Menu Order | Worthless?
+Abaca seeds | No | No | No | Yes | No | 092 | Yes
+Acacia seeds | No | Yes | No | Yes | No | 153 | No
+Acorns | Yes | Yes | No | Yes | No | 152 | No
+Alfalfa seeds | No | Yes | Yes | Yes | No | 009 | No
+Almonds | Yes | Yes | No | Yes | No | 119 | No
+Apple seeds | No | No | No | Yes | No | 120 | Yes
+Apricot pits | No | No | No | Yes | No | 121 | Yes
+Artichoke seeds | No | No | Yes | Yes | No | 035 | No
+Asparagus seeds | No | No | Yes | Yes | No | 036 | No
+Avocado pits | No | No | No | Yes | No | 103 | Yes
+Bambara groundnut | Yes | Yes | Yes | Yes | No | 037 | No
+Banana seeds | No | No | No | Yes | No | 093 | Yes
+Barley seeds | No | Yes | Yes | Yes | No | 006 | No
+Bayberry seeds | No | No | No | Yes | No | 122 | Yes
+Beet seeds | No | No | Yes | No | No | 040 | No
+Bilberry seeds | No | No | Yes | No | No | 087 | No
+Bitter melon seeds | No | No | Yes | No | No | 041 | No
+Bitter orange seeds | No | No | No | Yes | No | 108 | Yes
+Bitter vetch seeds | No | Yes | Yes | Yes | No | 016 | No
+Blackberry seeds | No | No | Yes | No | No | 089 | No
+Blade weed seeds | No | Yes | Yes | Yes | No | 147 | No
+Bloated tuber seeds | No | No | Yes | No | No | 139 | No
+Blood amaranth seeds | No | Yes | Yes | Yes | No | 018 | No
+Blueberry seeds | No | No | Yes | No | No | 088 | No
+Broad bean | No | Yes | Yes | Yes | No | 039 | No
+Buckwheat seeds | No | Yes | Yes | Yes | No | 007 | No
+Cabbage seeds | No | No | Yes | No | No | 042 | No
+Cacao beans | No | Yes | No | No | No | 157 | No
+Candlenuts | No | Yes | No | Yes | No | 155 | No
+Caper seeds | No | No | Yes | No | No | 043 | No
+Carambola seeds | No | No | No | Yes | No | 094 | Yes
+Carrot seeds | No | Yes | Yes | Yes | No | 044 | No
+Cashews | No | No | No | Yes | No | 095 | Yes
+Cassava seeds | No | No | Yes | No | No | 045 | No
+Cave wheat seeds | No | Yes | Yes | Yes | No | 135 | No
+Celery seeds | No | No | Yes | No | No | 046 | No
+Cherry pits | No | No | No | Yes | No | 123 | Yes
+Chestnuts | Yes | Yes | No | Yes | No | 154 | No
+Chickpea | No | Yes | Yes | Yes | No | 047 | No
+
+## Seed Production
+
+Seeds are produced by brewing (at a still), milling (at a millstone or quern), processing (at a farmer's workshop), or by dwarves eating the plants raw (uncooked). Note that cooking (at a kitchen) and make dye jobs (at a Dyer's shop) do *not* produce seeds. For information on where to grow, gather, or process specific plants, consult the specific plant's page or the general crops page.
+
+In order to prevent your fortress becoming cluttered with millions of seeds, there is a cap of 200 seeds for each plant species and a global cap of 3000 seeds. Both of these limits can be modified in the settings. The maximum global seed cap is 30,000. Seed-producing activities will only produce seeds if your fortress contains fewer than 200 seeds of that species. You can exceed the individual species seed cap by buying seeds from caravans, and seed production will restart when your stocks fall below the cap. If the number of seeds in the fortress exceed the global seed cap, seeds will be deleted from the species with the highest number of seeds in stock. If two or more species are tied for the highest number of seeds, it will bounce between them, lowering the number of seeds equally until under the global seed cap and including more species as they reach equivalent stock amounts. Note that this removal may affect "strategic seed stockpiles" (i.e. seeds forbidden from use in case of typical dwarven culinary stupidity). While at the global seed cap merchants will not bring seeds in trade.
+
+Note: In case you are confused about getting spam of messages like "Urist McFarmer cancels Plant seeds: Needs [seed name]", while you are sure that you have enough seeds, no burrow restrictions or closed doors, the reason for this is most likely: the haulers see a seed somewhere and take the whole seed bag from stockpile to go pick it up, making the farmer cancel his job. The problem is exacerbated when barrels are used on the seed stockpile, because the dwarves will additionally store the seed bags inside barrels, blocking even more seeds during each hauling job and extending hauling jobs by first bringing the seed bag to the seed, then returning to the stockpile, picking up the barrel to bring it to the bag, storing the bag in the barrel and only then bringing the barrel bag to the stockpile. During all this time, the seed barrel and all its contents will be blocked from access by any other job.
+
+You can simply disallow barrels from the stockpile, which requires a somewhat larger stockpile but makes seed collection jobs much shorter and less disruptive. Bags will always be used to store seeds in stockpiles, you cannot forbid that. 
+
+Another way to deal with this problem is this: set up 2 seed stockpiles, with the larger (primary) one set to only accept items from links (). Set the secondary (smaller) pile to take from anywhere and give to the main stockpile. Now, when a seed shows up in your dining room or brewery, the dwarves should try to put it into the secondary pile first, which shouldn't have anything in it for long (so no bag for world tour). Once the seed arrives in the secondary stockpile, a new job will be created, moving the seed over into the main stockpile. Now the bag will be picked up to move that seed into it, but if the piles are next to each other it should only be in transit for a few seconds reducing the likelihood of cancellation spam. 
+
+As a workaround, you can finally make use of the peculiarities of stockpile commands: setting a stockpile to "take" from a mill, still or farmer's workshop will prevent the workshop from sending its products to any other stockpile. If the stockpile in question doesn't accept seeds, all seeds produced by the workshop will stay in the building, readily accessible to farmers. This can be handy if the workshop is directly adjacent to the farm plot, but can cause cluttering of the workshop if other products like barrels of booze aren't moved out of the shop regularly.
+
+"Seed" in other Languages Dwarven : | lenod Elven : | are Goblin : | ösmosp Human : | ase
+
+## Bugs
+
+ - Dwarves compulsively store seeds in bags. 
+
+ - Planted seeds removed from field by seed cap. (Fixed in version 51.06.)
+
+ - Seeds carried by merchants count against fortress seed cap. (Fixed in version 51.06: Merchants no longer bring seeds when at seed cap.)
+
+ - Conflict between the two seed caps can remove an entire type of seed. (Fixed in version 51.06.)
+
+File:India - Varanasi green peas - 2714.jpg 
+Some seeds are edible, either raw or cooked.
+
+Retrieved from "https://dwarffortresswiki.org/index.php?title=Seed&oldid=315952"

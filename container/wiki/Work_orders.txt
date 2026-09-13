@@ -1,0 +1,154 @@
+# Work orders
+(Dwarf Fortress wiki, namespace "main" - this is the CURRENT wiki content, covering v50 through 53.16, the version we run.)
+
+v53.16 · v0.47.05 This article is about the current version of DF. Note that some content may still need to be updated. More Info · V
+
+Work orders are an advanced feature of Workshop Management that becomes available with a Manager. It allows easier management, automation and/or fine control of the various activities needed to maintain a well-oiled fort. The work order screen lists all work orders in the fortress, shows their status and allows to modify them and place new general orders. It is accessed from the main screen through the o Work Order menu button. To create a work order, click on the button in the upper right corner of the menu.
+
+## Work Order Conditions
+
+A busy fortress' work order menu.
+
+Condition menu accessible from Work Orders menu by clicking on .
+
+Work Order Conditions are incredibly versatile and equal parts daunting. There are various options that can be selected as conditions. Multiple conditions on a single work order are evaluated as logical AND - that is, ALL conditions on an order must be met before the order is begun. To create additional condition click on .
+
+## Frequency
+
+Switching button determines whether and how often the work order will repeat. If no conditions have been selected, the options are:
+
+ - One-time order
+
+ - Restarts if completed, checked daily
+
+ - Restarts if completed, checked monthly
+
+ - Restarts if completed, checked seasonally
+
+ - Restarts if completed, checked yearly
+
+If there are conditions, the options are:
+
+ - One-time order, conditions checked daily
+
+ - One-time order, conditions checked monthly
+
+ - One-time order, conditions checked seasonally
+
+ - One-time order, conditions checked yearly
+
+ - Restarts if completed, conditions checked daily
+
+ - Restarts if completed, conditions checked monthly
+
+ - Restarts if completed, conditions checked seasonally
+
+ - Restarts if completed, conditions checked yearly
+
+## Item Condition
+
+By far the most complex condition, and the most common one used.
+
+Each Item condition has a set of parameters:
+
+ - Amount 
+
+ - Equality 
+
+ - Type 
+
+ - Material 
+
+ - Adjective 
+
+Unless specifically stated, the Type, Materials and Adjectives default to 'Any' 
+
+## Amount and Equality
+
+The part of the condition that states when it is true or false. Amount is the number it activates on, equality is one of the following:
+
+ - At Least (At Least 5 will activate on 5 or more)
+
+ - At Most (At Most 5 will activate on 5 or less)
+
+ - Greater Than (Greater Than 5 will activate on 6 or more)
+
+ - Less Than (Less Than 5 will activate on 4 or less)
+
+ - Exactly (Exactly 5 will activate on only 5)
+
+ - Not (Not 5 will activate on any number other than 5)
+
+## Type
+
+ The type of object. Examples include Thread, Bar, Cloth, Breastplate, Stone, Fish, Plants.
+
+## Material
+
+ The exact material an object is made from. Examples include Yak Tallow, Cat Soap, Hide Root Plant, Hide Root Seed, Steel, Hematite.
+
+## Adjectives
+
+ A bunch of definitions for items that range from the 'type' of material (e.g. Yarn, which includes Sheep, Alpaca and Llama wool) to the state of the object (e.g. Empty, for an Empty bag or Empty Barrel). An Item can have multiple adjectives. Adjectives can be very powerful, but are also not entirely obvious what they are (and are buggy/finicky). Some useful Adjectives, examples of items with said adjectives, and uses of said adjectives are listed below.
+
+Adjective | Example | Usage
+Aluminum -bearing items | Native Aluminum | Same as using 'Native Aluminium' material
+Ammo items | Arrows , Bolts | For checking if you have some Ammo available. Useful in bolts automation.
+Bag -processable items | Quarry Bush | For the "Process plant to bag" order ( Farmer's workshop )
+Bismuth -bearing items | Bismuthinite | Same as using 'Bismuthinite' material
+Bone items | Yak Bone, Elf Bone, Horse Bone | For checking you have bones before doing bone crafts or making bone bolts. Can also be used to set a minimum number of bone bolts you want
+Clay items | Fire Clay stone, Clay Loam Mug | Useful in combination with 'Stone' type to check how much Clay you have available
+Collected items | Cave Spider Silk Thread | Used for checking if you have silk thread for making cloth, not uncollected webs
+Cookable items | Turkey Egg , Pig Meat , Plump Helmet | Used for checking if you have enough items to make roasts
+Copper -bearing items | Tetrahedrite , Malachite | Used for checking if you have copper ores for making alloy metals out of ores
+Dye Items | Dimple Cup Dye, Hide Root Dye | Used for checking for dye for dye jobs, can be used to set a condition on ' mill plants '/' make dye ' jobs. Note that items/materials in bags are ignored, so adjectives are the only way to check for dyes. See Dye#Work Order Conditions for details.
+Dyable items | Pig Tail Cloth, Cave Spider Silk Thread | Used for checking for items which can be dyed
+Dyed items | Pig Tail Cloth , Cave Spider Silk Thread | Used for checking how many items exist which are already dyed
+Empty items | Leather Bag , Large Green Glass Pot | Useful for checking for barrels for brew jobs, and checking for empty bags for jobs that require bags to store objects in
+Fat items | Pig Fat, Yak Fat, Crundle Fat | The adjective for fat that gets turned into Tallow
+Flux items | Chalk Stone, Limestone Stone | Used in Steel and Pig Iron creation
+Food Storage items | Large Gabbro Pot, Oak Barrel | Listed twice in adjectives; the first one matches both barrels and large pots, while the second one only matches large pots
+Glass items | Green Glass Goblet , Raw Clear Glass | Can be used when cutting raw glass into gems to get a set number of glass gems
+Glazable items | Stoneware Large Pot | Used for checking if there's items to glaze
+Glaze items | Ash Bar, Cassiterite | Used for checking there's items to glaze clay items with
+Gold -bearing items | Gold Nuggets | Same as using 'Gold Nugget' material
+Hair / wool items | Yak Thread , Horse Thread | Not the same as Yarn items. Can be used for suturing, but not necessarily turned into cloth
+Horn items | Yak Horn | Used for checking items required to make horn crafts
+Iron -bearing items | Hematite , Magnetite | Better to use the specific ores, unless you want to make rock objects out of iron containing ore.
+Ivory /tooth items | Elephant Ivory, Lion Tooth | Used for ivory crafts and decorating items with teeth.
+Lead bearing items | Galena | Same as using 'Galena' material
+Lye -bearing items | Ash Bar | Same as using 'Ash' material
+Lye/milk-free items | Willow Bucket | Used for getting milk and lye, can also use Empty adjective
+Melt-designated items | Steel Anvil | Used for checking if there's enough melt-designated objects for 'melt a metal object' order
+Milk items | Yak Milk | Used for making cheese, can check how much milk you have for milk jobs
+Milkable items | Purring Maggots | Only for milking Purring Maggots. Cows are not milkable items.
+Millable items | Hide Root , Cave Wheat | For milling at a quern
+Nearby items | Bars , Blocks | The count excludes items that are currently used in buildings or constructions . Distance does not seem to matter.
+Nickel -bearing items | Garnierite | Same as using 'Garnierite' material
+Non-pressed | Pig Tail Paper Slurry Glob , Rock Nut Paste | Used in various screw press jobs, for checking if items are available for pressing
+Oil-bearing items | Rock Nut Paste, Olive | Used in Press Liquid from Paste(/Fruit) jobs, for limiting overall oil production. (Use with 'Non-pressed' to rule out unmilled seeds)
+Paper- slurry | Pig Tail Paper Slurry Glob | Used in Plant Slurry to Sheet jobs, can be added to Mash Plant jobs to limit how many Plant Slurry Globs are made
+Paper -slurryable | Pig Tail, Rope Reed | Used in Mash plant into slurry order, for checking if plants are available for making slurry
+Plant items | Hemp , Hide Root , Sweet Pod , Pig Tail Cloth | Useful for cloth orders. Can check if an item is made of plant cloth through this adjective
+Processable (to barrel) items | Sweet Pod | Used for the Process Plants (Barrel) order
+
+## Work Order Dependency
+
+ This creates a condition where the second work order (the one being created) will only activate if the first work order (the one selected as a condition) either is completed or activated (switchable on ).
+
+## Work Order Examples
+
+Most work orders that a fortress will need are simple to create, but certain options that a fortress may want are more finicky to create. A set of example work orders for common needs are collated below.
+
+## Process Plants (Plant Thread) with a maximum Plant Thread condition
+
+This work order will keep a minimum of 20 plant thread, and activate when there are greater than 5 processable plants available.
+
+ - Create a 'Process Plants' work order. Set the number of times the task will be performed to 5.
+
+ - Ingredients Condition:
+
+ - In conditions, add the suggested condition 'unrotten processable plants'.
+
+
+[...truncated...]
