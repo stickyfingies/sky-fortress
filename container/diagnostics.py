@@ -19,6 +19,11 @@ TAIL_BYTES = 128 * 1024
 # logs that are a handful of lines on their worst day.
 SIBLING_LOGS = ('xvfb', 'x11vnc')
 SIBLING_TAIL = 16 * 1024
+# The harness's own voice, and the turn that was in flight. Both are bounded
+# well under DF's 128K because the payload is shared: four DF tails already
+# measured 0.27 MiB of a real crash against the Worker's 1 MiB limit.
+HARNESS_TAIL = 64 * 1024
+TURN_TAIL = 64 * 1024
 CGROUP = Path('/sys/fs/cgroup')
 
 
@@ -27,9 +32,16 @@ def stamp():
     return now, f'{now:%Y%m%dT%H%M%S.%fZ}-{uuid.uuid4().hex}.json'
 
 
-async def put(kind, document):
-    """Store one immutable JSON document. There is deliberately no read path."""
-    _, name = stamp()
+async def put(kind, document, name=None):
+    """Store one immutable JSON document. There is deliberately no read path.
+
+    `name` is passed in when the caller has already stamped the document, so the
+    filename and the `created` field describe ONE moment. They used to be two
+    separate stamp() calls microseconds apart, which is a small lie of exactly
+    the kind that costs an hour when someone is correlating a crash against a
+    deploy log at three in the morning.
+    """
+    name = name or stamp()[1]
     body = json.dumps(document, ensure_ascii=False, indent=2).encode()
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
         async with session.put(f'{BASE}/{kind}/{name}', data=body,
@@ -108,7 +120,7 @@ def display():
     return {'display': name, 'socket': str(socket), 'present': socket.exists()}
 
 
-async def report_crash(code, siblings=None):
+async def report_crash(code, siblings=None, harness=None, transcript=None):
     """Store one crash, with the evidence DF's own logs structurally cannot hold.
 
     The first production crash report was unanswerable, and not for want of
@@ -119,7 +131,7 @@ async def report_crash(code, siblings=None):
     OOM-killed one of them) and `display` (whether the X socket was still
     there) -- each one a fact about a process that is not DF.
     """
-    now, _ = stamp()
+    now, name = stamp()
     return await put('crashes', {
         'kind': 'dwarf-fortress-crash',
         'created': now.isoformat(),
@@ -127,7 +139,9 @@ async def report_crash(code, siblings=None):
         'siblings': siblings or {},
         'display': display(),
         'memory': memory(),
-        'logs': {name: tail(ROOT / name) for name in LOGS},
-        'harnessLogs': {name: tail(sibling_log(name), SIBLING_TAIL)
-                        for name in SIBLING_LOGS},
-    })
+        'harness': harness or {},
+        'turn': transcript or {},
+        'logs': {log: tail(ROOT / log) for log in LOGS},
+        'harnessLogs': {log: tail(sibling_log(log), SIBLING_TAIL)
+                        for log in SIBLING_LOGS},
+    }, name=name)

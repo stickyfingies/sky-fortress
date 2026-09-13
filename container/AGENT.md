@@ -118,6 +118,17 @@ Full list `dfk help`.
 The second one is a **shell pipe**, not a DFHack command — `dfhack-run dfeval`
 does not exist. `p(...)` prints; `utils`, `json` and `argparse` are already
 loaded; you have all of `df.global.*` and `dfhack.*`, readable and writable.
+
+**Those four exist only inside that pipe.** They are injected into that one
+evaluation's environment, not into DF. A `.lua` file you write in
+`$DFK_SCRATCH` and run as `dfhack-run <name>` is a different world, and there
+`p` is nil:
+
+    .../scratch/20260913T190514Z/count.lua:10: attempt to call a nil value (global 'p')
+
+That is a real error from a real turn. In a script file use `print()`, and
+`require('utils')` if you want the list walkers. The pipe is for one-liners; a
+file is a script and gets a script's environment.
 **Two documentations, and they answer different questions.** `dfk doc <tool>` is
 DFHack's own manual for one tool — and it tells you whether this build actually
 has that tool, which the manual itself does not: it ships pages for tools that

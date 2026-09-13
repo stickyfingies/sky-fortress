@@ -83,7 +83,10 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(server.diagnostics, 'report_crash',
                                mock.AsyncMock(return_value='crash.json')) as upload:
             await game.watch()
-        upload.assert_awaited_once_with(139, {})
+        upload.assert_awaited_once()
+        # The positional hand-off, asserted without freezing the signature: the
+        # evidence this carries has grown twice already.
+        self.assertEqual(upload.await_args.args, (139, {}))
         self.assertEqual(game.phase, 'crashed')
         self.assertIn('crash.json', game.error)
 
@@ -110,7 +113,7 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
               mock.patch.object(server.diagnostics, 'report_crash',
                                 mock.AsyncMock(return_value='crash.json')) as upload):
             await game.watch()
-        upload.assert_awaited_once_with(1, {'xvfb': {'pid': 42, 'exit': -9}})
+        self.assertEqual(upload.await_args.args, (1, {'xvfb': {'pid': 42, 'exit': -9}}))
 
     async def test_the_crash_document_carries_the_evidence_df_cannot(self):
         """Everything above mocks report_crash out ENTIRELY.
@@ -125,13 +128,24 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
         (directory / 'xvfb.log').write_text('x' * 40000)
         stored = {}
 
-        async def capture(kind, document):
+        # `name` is not optional decoration: report_crash stamps ONCE now and
+        # hands the filename to put(), so a stub that cannot take it is a stub
+        # that lies about the call it is standing in for.
+        async def capture(kind, document, name=None):
             stored.update(document)
+            stored['_name'] = name
             return 'crash.json'
 
         with (mock.patch.dict(os.environ, {'DFK_HARNESS': str(directory)}),
               mock.patch.object(server.diagnostics, 'put', capture)):
-            await server.diagnostics.report_crash(1, {'xvfb': {'pid': 42, 'exit': -9}})
+            await server.diagnostics.report_crash(
+                1, {'xvfb': {'pid': 42, 'exit': -9}},
+                harness={'kept': 3, 'tail': 'the harness said this'},
+                transcript={'session': 'abc', 'tail': 'the agent was here'})
+        # One stamp, two uses: the filename and `created` describe one moment.
+        self.assertTrue(stored['_name'].startswith(stored['created'][:10].replace('-', '')))
+        self.assertIn('the harness said this', stored['harness']['tail'])
+        self.assertIn('the agent was here', stored['turn']['tail'])
         self.assertEqual(stored['exitCode'], 1)
         self.assertEqual(stored['siblings'], {'xvfb': {'pid': 42, 'exit': -9}})
         # Whether the X socket was there, and whether the kernel OOM-killed
@@ -142,6 +156,44 @@ class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored['harnessLogs']['xvfb']['size'], 40000)
         self.assertEqual(len(stored['harnessLogs']['xvfb']['tail']),
                          server.diagnostics.SIBLING_TAIL)
+
+    async def test_the_harness_remembers_what_it_said_and_which_turn_was_running(self):
+        """The two collectors themselves, rather than their pass-through.
+
+        Tee has to remember AND still print -- a tee that swallowed the output
+        would take `wrangler tail` down with it and nothing above would notice.
+        turn_tail() has to find the turn from the PIN, because the usual route
+        (identify()) asks DF, and DF is what died.
+        """
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory, True)
+        turns = directory / 'forts' / 'fort-1' / 'turns'
+        turns.mkdir(parents=True)
+        (turns / 'abc.log').write_text('the agent was here')
+        (directory / '.pin').write_text('key=fort-1\nsession=abc\nstarted=then\n')
+
+        class Sink:
+            text = ''
+
+            def write(self, text):
+                self.text += text
+                return len(text)
+
+        sink = Sink()
+        server.HARNESS_OUTPUT.clear()
+        server.Tee(sink).write('the harness said this\n')
+        self.assertEqual(sink.text, 'the harness said this\n')  # still forwarded
+        self.assertIn('the harness said this', server.harness_tail()['tail'])
+
+        with mock.patch.object(server, 'HARNESS', directory):
+            turn = server.turn_tail()
+            self.assertEqual((turn['key'], turn['session'], turn['started']),
+                             ('fort-1', 'abc', 'then'))
+            self.assertIn('the agent was here', turn['tail'])
+            # No turn running is an ANSWER, not a failure: the crash handler
+            # must not throw on the commonest case of all.
+            (directory / '.pin').unlink()
+            self.assertEqual(server.turn_tail(), {})
 
     async def test_last_viewer_leaving_parks(self):
         """The existing behaviour, restated so the rest has a baseline."""

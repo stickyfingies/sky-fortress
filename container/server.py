@@ -1,4 +1,5 @@
 import asyncio
+import collections
 import ctypes
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sys
 import time
 
 from aiohttp import web, WSMsgType
@@ -524,7 +526,8 @@ class Game:
                 self.phase = 'crashed'
                 detail = ''
                 try:
-                    name = await diagnostics.report_crash(code, sibling_state())
+                    name = await diagnostics.report_crash(
+                        code, sibling_state(), harness=harness_tail(), transcript=turn_tail())
                     detail = f' Diagnostics were stored as {name}.'
                 except Exception as error:
                     print(f'Could not upload crash diagnostics: {error}', flush=True)
@@ -1470,6 +1473,76 @@ async def start_sibling(name, *argv):
     return process
 
 
+# THE HARNESS'S OWN VOICE, kept where a crash report can quote it.
+#
+# server.py says things -- 13 bare print()s and every traceback aiohttp raises --
+# and all of it went to PID 1's stdout, which is a pipe to the runtime. A pipe
+# cannot be read back, so at the moment a crash report was being written the one
+# process still alive and still knowing things had no way to include what it
+# knew. This keeps the last N chunks in memory, which is enough precisely
+# BECAUSE the harness survives the crashes it reports: it is DF that dies.
+HARNESS_OUTPUT = collections.deque(maxlen=4000)
+
+
+class Tee:
+    """A stream that also remembers, for stdout and stderr both.
+
+    stderr matters more than stdout here: an unhandled exception in a handler is
+    the kind of thing that precedes a bad shutdown, and it has never been in any
+    diagnostic we store. Everything still goes to the real stream at the same
+    time, so `wrangler tail` is unchanged.
+    """
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        HARNESS_OUTPUT.append(text)
+        return self.stream.write(text)
+
+    def flush(self):
+        return self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def harness_tail(limit=None):
+    text = ''.join(HARNESS_OUTPUT)
+    return {'kept': len(text), 'tail': text[-(limit or diagnostics.HARNESS_TAIL):]}
+
+
+def read_pin():
+    """The turn in flight, if any, WITHOUT asking DF anything.
+
+    A crash handler cannot call identify(): DF is what died, so every question
+    put to it times out or throws, inside the one code path that must not. The
+    pin is on disk, written at turn start and removed at turn end, and it names
+    the key and session exactly. No pin means no turn was running, which is an
+    answer rather than a failure.
+    """
+    try:
+        text = pin_path().read_text()
+    except OSError:
+        return {}
+    return dict(line.split('=', 1) for line in text.splitlines() if '=' in line)
+
+
+def turn_tail():
+    """The transcript of the turn that was running when DF died, if one was.
+
+    The agent's own words are the only record of what was being ASKED of the
+    game in its last seconds. A crash 68 seconds after a scratch script failed
+    is a very different report to read when you can see what the script was
+    trying to do.
+    """
+    pin = read_pin()
+    key, session = pin.get('key'), pin.get('session')
+    if not key or not session:
+        return {}
+    return {'key': key, 'session': session, 'started': pin.get('started'),
+            **diagnostics.tail(turns_dir(key) / f'{session}.log', diagnostics.TURN_TAIL)}
+
+
 def sibling_state():
     """What became of each helper, at the moment DF died.
 
@@ -1581,4 +1654,8 @@ time_request = TimeRequest()
 # Guarded so the module can be imported by a test. Everything above is
 # declarative; nothing starts until this runs.
 if __name__ == '__main__':
+    # Here and not at import: a test that imports this module must not have its
+    # own output quietly rerouted, and the comment above is the rule -- nothing
+    # starts until this runs.
+    sys.stdout, sys.stderr = Tee(sys.stdout), Tee(sys.stderr)
     web.run_app(make_app(), host='0.0.0.0', port=8080, shutdown_timeout=30)
