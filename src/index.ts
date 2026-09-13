@@ -37,6 +37,7 @@ export class Fortress extends Container<Env> {
     // whether a key exists by looking at one.
     OPENROUTER_API_KEY: this.env.OPENROUTER_API_KEY ? KEY_STANDS_HERE : '',
     OPENROUTER_BASE_URL: 'http://openrouter.internal/api/v1',
+    DIAGNOSTICS_URL: 'http://diagnostics.internal',
   };
 
   override async fetch(request: Request): Promise<Response> {
@@ -170,7 +171,61 @@ Fortress.outboundByHost = {
     }
     return new Response('Method not allowed', { status: 405 });
   },
+  'diagnostics.internal': async (request, env, ctx) => {
+    const path = new URL(request.url).pathname;
+    if (request.method !== 'PUT') return new Response('Method not allowed', { status: 405 });
+    if (!/^\/(agent|crashes)\/\d{8}T\d{6}\.\d{6}Z-[a-f0-9]{32}\.json$/.test(path)) {
+      return new Response('Invalid diagnostic key', { status: 400 });
+    }
+    const size = Number(request.headers.get('content-length'));
+    if (!Number.isSafeInteger(size) || size <= 0 || size > 1024 * 1024) {
+      return new Response('Invalid diagnostic size', { status: 413 });
+    }
+    await env.SAVES.put(`diagnostics/${ctx.containerId}${path}`, request.body, {
+      httpMetadata: { contentType: 'application/json' },
+    });
+    return new Response(null, { status: 204 });
+  },
 };
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]!);
+}
+
+async function diagnosticsRoute(request: Request, env: Env, url: URL) {
+  const prefix = 'diagnostics/';
+  if (url.pathname === '/diagnostics' || url.pathname === '/diagnostics/') {
+    const objects: R2Object[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await env.SAVES.list({ prefix, cursor, limit: 1000 });
+      objects.push(...page.objects);
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    objects.sort((a, b) => b.uploaded.getTime() - a.uploaded.getTime());
+    const rows = objects.map(object => {
+      const path = object.key.slice(prefix.length);
+      const href = path.split('/').map(encodeURIComponent).join('/');
+      return `<li><a href="/diagnostics/${href}">${escapeHtml(path)}</a> <small>${escapeHtml(object.uploaded.toISOString())} · ${object.size} bytes</small></li>`;
+    }).join('');
+    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Fortress diagnostics</title><style>body{font:16px system-ui;max-width:1000px;margin:40px auto;padding:0 20px;background:#111916;color:#ecdfbb}a{color:#e5bd6a}li{margin:.7em 0}small{color:#a3b0a5}</style><h1>Fortress diagnostics</h1><p>${objects.length} stored report${objects.length === 1 ? '' : 's'}</p><ol>${rows}</ol></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  const encoded = url.pathname.slice('/diagnostics/'.length);
+  let path: string;
+  try { path = decodeURIComponent(encoded); } catch { return new Response('Invalid diagnostic key', { status: 400 }); }
+  if (!/^[^/]+\/(agent|crashes)\/\d{8}T\d{6}\.\d{6}Z-[a-f0-9]{32}\.json$/.test(path)) {
+    return new Response('Invalid diagnostic key', { status: 400 });
+  }
+  const object = await env.SAVES.get(prefix + path);
+  if (!object) return new Response('Diagnostic not found', { status: 404 });
+  return new Response(object.body, { headers: {
+    'content-type': object.httpMetadata?.contentType || 'application/json',
+    'content-disposition': `inline; filename="${path.split('/').at(-1)}"`,
+    'cache-control': 'no-store',
+  } });
+}
 
 const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Cloud Fortress · Sign in</title><style>body{background:#111916;color:#ecdfbb;font:18px system-ui;max-width:420px;margin:15vh auto;padding:24px}input,button{box-sizing:border-box;width:100%;padding:14px;margin-top:16px;font:inherit}button{background:#c5a561;border:0;cursor:pointer}p{color:#a3b0a5}</style><h1>Cloud Fortress</h1><p>Your fortress, anywhere.</p><form method="post" action="/login"><label for="token">Access key</label><input id="token" name="token" type="password" required autocomplete="current-password"><button>Enter fortress</button></form></html>`;
 
@@ -240,6 +295,9 @@ export default {
     if (!cookie || Number(cookie[1]) < Date.now() || !await equal(cookie[2], await signature(cookie[1], secret))) {
       if (url.pathname.startsWith('/api/') || url.pathname === '/websockify') return new Response('Sign in required', { status: 401 });
       return Response.redirect(`${url.origin}/login`, 303);
+    }
+    if (request.method === 'GET' && url.pathname.startsWith('/diagnostics')) {
+      return diagnosticsRoute(request, env, url);
     }
     try {
       return await env.FORTRESS.getByName('private-fortress').fetch(request);

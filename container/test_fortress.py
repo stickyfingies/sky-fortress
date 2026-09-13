@@ -297,10 +297,11 @@ async def main():
 
     # The agent's one-way channel out. It was dispatched but never defined in
     # the port, so every `dfk report` died with "cmd_report: command not found".
-    reports = saves.ROOT / saves.HARNESS / 'harness-reports.md'
     filed = dfk('report', 'the probe filed this')
-    check('dfk report files a harness issue', reports.is_file() and
-          'the probe filed this' in reports.read_text(), filed.strip().splitlines()[:1])
+    reports = list(Path('/tmp/test-r2-fortress/agent').glob('*.json'))
+    check('dfk report files a harness issue in diagnostic storage',
+          len(reports) == 1 and json.loads(reports[0].read_text()).get('problem') == 'the probe filed this',
+          filed.strip().splitlines()[:1])
 
     # 2d. TIME MUST PASS -- and the verb must say so when it does not.
     #

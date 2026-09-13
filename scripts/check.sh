@@ -107,7 +107,7 @@ tier2() {
     # The server, DF and DFHack together, with a stub R2 and a stub agent. No
     # fortress: this is the one that matters after a version bump.
     step "the server against a real DF, over real HTTP" \
-        docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 -e PLAY_BIN=/bin/echo \
+        docker run --rm -e SAVE_URL=http://127.0.0.1:8090 -e DIAGNOSTICS_URL=http://127.0.0.1:8090 -e PARK_GRACE=2 -e PLAY_BIN=/bin/echo \
             -v "$PWD/scripts/local-container.py:/harness.py:ro" "$IMAGE" bash -c '
                 python3 /harness.py &
                 # Wait for the stub R2 rather than sleeping at it: a fixed sleep
@@ -128,7 +128,7 @@ sys.exit(0 if socket.socket().connect_ex((\"127.0.0.1\",8090))==0 else 1)" && br
     # as root, which the test itself must not be.
     local box=sf-check-fortress
     disposable "$box"
-    if ! docker run -d --name "$box" -e SAVE_URL=http://127.0.0.1:8090 \
+    if ! docker run -d --name "$box" -e SAVE_URL=http://127.0.0.1:8090 -e DIAGNOSTICS_URL=http://127.0.0.1:8090 \
             -v "$FIXTURE:/fixture.tar.gz:ro" "$IMAGE" sleep 3600 >/dev/null; then
         missing "could not start the fortress container"
         return
@@ -145,7 +145,7 @@ sys.exit(0 if socket.socket().connect_ex((\"127.0.0.1\",8090))==0 else 1)" && br
     # fixture container above must still have when doctor looks at it.
     local switch=sf-check-switch
     disposable "$switch"
-    if ! docker run -d --name "$switch" -e SAVE_URL=http://127.0.0.1:8090 \
+    if ! docker run -d --name "$switch" -e SAVE_URL=http://127.0.0.1:8090 -e DIAGNOSTICS_URL=http://127.0.0.1:8090 \
             -v "$FIXTURE:/fixture.tar.gz:ro" "$IMAGE" sleep 3600 >/dev/null; then
         missing "could not start the switch container"
     else
@@ -165,7 +165,7 @@ tier3() {
     ensure_image || return 1
     local box=sf-check-ui
     disposable "$box"
-    if ! docker run -d --name "$box" -p 8099:8080 -e SAVE_URL=http://127.0.0.1:8090 \
+    if ! docker run -d --name "$box" -p 8099:8080 -e SAVE_URL=http://127.0.0.1:8090 -e DIAGNOSTICS_URL=http://127.0.0.1:8090 \
             -e PLAY_BIN=/bin/echo -v "$PWD/scripts/local-container.py:/harness.py:ro" \
             "$IMAGE" python3 /harness.py >/dev/null; then
         missing "could not start the UI container"

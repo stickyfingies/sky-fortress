@@ -12,6 +12,7 @@ import time
 
 from aiohttp import web, WSMsgType
 import dfhack
+import diagnostics
 import saves
 
 # Nothing on disk that R2 does not already have: stopping loses no progress.
@@ -521,8 +522,15 @@ class Game:
             self.cancel_park()
             if code != 0:
                 self.phase = 'crashed'
+                detail = ''
+                try:
+                    name = await diagnostics.report_crash(code)
+                    detail = f' Diagnostics were stored as {name}.'
+                except Exception as error:
+                    print(f'Could not upload crash diagnostics: {error}', flush=True)
+                    detail = ' Crash diagnostics could not be uploaded.'
                 self.error = (f'DF exited with code {code}. Previous R2 backup is unchanged; '
-                              'you can still back up the save files on disk.')
+                              f'you can still back up the save files on disk.{detail}')
                 return
             await self.backup()
 

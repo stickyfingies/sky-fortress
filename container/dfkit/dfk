@@ -623,13 +623,6 @@ df_display() {
     return 1
 }
 
-# The builder's inbox, and it is deliberately NOT per-fortress. A harness report
-# is about the rig -- a verb that lied, a tool that failed -- and filing those
-# into whichever fortress happened to be loaded scatters one person's inbox
-# across directories they would have to know to look in. It also means `report`
-# needs no fortpath, so it cannot be the caller that trips the gate.
-REPORTS="$HARNESS/harness-reports.md"
-
 # File a harness problem for a builder to read LATER. (JOURNAL 49)
 #
 # This exists so a player-mode agent that is fighting the tooling can say so in
@@ -652,19 +645,27 @@ cmd_report() {
     local when focus
     when=$(run_lua dfkit/status 2>/dev/null | sed -n 's/^DATE: //p')
     focus=$(run_lua dfkit/guipoke focus 2>/dev/null | sed -n 's/^FOCUS: //p' | head -1)
-    {
-        printf '\n---\n\n## %s\n\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
-        [ -n "$when" ] && printf -- '- **when:** %s\n' "$when"
-        [ -n "$focus" ] && printf -- '- **screen:** `%s`\n' "$focus"
-        printf -- '- **status:** unreviewed\n\n'
-        printf '%s\n' "$msg"
-        local st; st=$(run_lua dfkit/stuck 2>/dev/null | head -14)
-        if printf '%s' "$st" | grep -q 'KEEP FAILING'; then
-            printf '\n<details><summary>what was failing at the time</summary>\n\n```\n%s\n```\n</details>\n' "$st"
-        fi
-    } >> "$REPORTS" || { echo "ERROR: could not write $REPORTS" >&2; return 1; }
+    local st; st=$(run_lua dfkit/stuck 2>/dev/null | head -14)
+    local result
+    result=$(python3 -c '
+import datetime, json, os, sys, urllib.request, uuid
+document = {"kind": "harness-issue", "created": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "status": "unreviewed", "problem": sys.argv[1]}
+if sys.argv[2]: document["gameDate"] = sys.argv[2]
+if sys.argv[3]: document["screen"] = sys.argv[3]
+if "KEEP FAILING" in sys.argv[4]: document["stuck"] = sys.argv[4]
+name = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ-") + uuid.uuid4().hex + ".json"
+base = os.environ.get("DIAGNOSTICS_URL", "http://diagnostics.internal").rstrip("/")
+request = urllib.request.Request(base + "/agent/" + name, data=json.dumps(document).encode(),
+                                 headers={"Content-Type": "application/json"}, method="PUT")
+with urllib.request.urlopen(request, timeout=30) as response: response.read()
+print(name)
+' "$msg" "$when" "$focus" "$st" 2>&1) || {
+        echo "ERROR: could not file the harness report: $result" >&2
+        return 1
+    }
     # The wording matters more than the mechanism.
-    echo "Filed to $REPORTS."
+    echo "Filed as $result."
     echo "Nobody is reading it while you play, and nothing about the harness will"
     echo "change during this game. Do not wait for a reply and do not file it again."
     echo "Carry on and work around the problem as best you can."

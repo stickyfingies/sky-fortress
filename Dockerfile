@@ -88,7 +88,7 @@ RUN groupadd --gid 1003 harness \
     && useradd --create-home --uid 1001 --groups harness dwarf \
     && useradd --create-home --uid 1002 --groups harness agent \
     && printf '%s\n' \
-         'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE OPENROUTER_BASE_URL"' \
+         'Defaults!/app/dfkit/play env_keep += "DF_ROOT DFKIT_ROOT DFK_HARNESS PLAY_MODELS PLAY_SESSION OPENROUTER_KEYFILE OPENROUTER_BASE_URL DIAGNOSTICS_URL"' \
          'dwarf ALL=(agent) NOPASSWD: /app/dfkit/play' \
          'dwarf ALL=(agent) NOPASSWD: /app/dfkit/stop' > /etc/sudoers.d/agent \
     && chmod 440 /etc/sudoers.d/agent \
@@ -118,8 +118,8 @@ COPY container/dfhack/blueprints /opt/df/dfhack-config/blueprints
 # than as the game -- and why the boundary stops at the shell and not at Lua.
 #
 # harness/ is the one place BOTH principals write: the game's Lua puts the
-# anchor and the site binding there, and the agent puts its session transcripts,
-# its scratch scripts and its harness reports there. So it is group-owned by
+# anchor and the site binding there, and the agent puts its session transcripts
+# and scratch scripts there. So it is group-owned by
 # `harness` and setgid, and both processes run with umask 002 (server.py sets it
 # for itself and DF; play sets it for the agent). Without the umask, setgid
 # gives the right GROUP and still mode 644, and the second principal to touch a

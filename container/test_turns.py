@@ -24,14 +24,15 @@ real_save_after_turn = server.save_after_turn
 
 class FakeProcess:
     """DF, as far as park() needs it: something killable that then exits."""
-    def __init__(self):
+    def __init__(self, code=0):
         self.killed = False
+        self.code = code
 
     def kill(self):
         self.killed = True
 
     async def wait(self):
-        return 0
+        return self.code
 
 
 def a_playing_game():
@@ -75,6 +76,25 @@ no_fortress = mock.AsyncMock(return_value={'map': False, 'fort': False,
 
 
 class ParkLifecycle(unittest.IsolatedAsyncioTestCase):
+
+    async def test_a_df_crash_uploads_diagnostics(self):
+        game = a_playing_game()
+        game.process = FakeProcess(139)
+        with mock.patch.object(server.diagnostics, 'report_crash',
+                               mock.AsyncMock(return_value='crash.json')) as upload:
+            await game.watch()
+        upload.assert_awaited_once_with(139)
+        self.assertEqual(game.phase, 'crashed')
+        self.assertIn('crash.json', game.error)
+
+    async def test_a_diagnostic_upload_failure_still_records_the_crash(self):
+        game = a_playing_game()
+        game.process = FakeProcess(1)
+        with mock.patch.object(server.diagnostics, 'report_crash',
+                               mock.AsyncMock(side_effect=RuntimeError('R2 unavailable'))):
+            await game.watch()
+        self.assertEqual(game.phase, 'crashed')
+        self.assertIn('could not be uploaded', game.error)
 
     async def test_last_viewer_leaving_parks(self):
         """The existing behaviour, restated so the rest has a baseline."""
