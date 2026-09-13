@@ -138,8 +138,23 @@ end
 -- Matching is literal and takes the FIRST occurrence in row order, so anchor
 -- ambiguous labels ("| Trade |" rather than "Trade") - hint text elsewhere on
 -- screen will otherwise win.
+-- A row that reads EXACTLY the label beats a row that merely contains it.
+--
+-- DF 53 draws a depot's controls as bare text with no pipes: the button is a row
+-- reading "Trade", and the sheet's TITLE row reads "Trade Depot" nine rows
+-- above it. A plain substring search returns the title every single time, so
+-- the press landed on a heading. The old code anchored on the literal "| Trade"
+-- to dodge exactly that, and this version renders no pipes at all, so it
+-- matched nothing instead. Measured on a live depot sheet.
 function find(label)
-    for y, r in ipairs(screen()) do
+    local rows = screen()
+    for y, r in ipairs(rows) do
+        if r:gsub('^%s+', ''):gsub('%s+$', '') == label then
+            local s = r:find(label, 1, true)
+            return (s - 1) + math.floor(#label / 2), y - 1, r
+        end
+    end
+    for y, r in ipairs(rows) do
         local s = r:find(label, 1, true)
         if s then
             return (s - 1) + math.floor(#label / 2), y - 1, r
@@ -261,7 +276,21 @@ end
 function activate(label, opts)
     opts = opts or {}
     local rows = screen()
+    -- Exact rows first, for the reason written above find(): the control reads
+    -- "Trade" and the title reads "Trade Depot", and pressing the title does
+    -- nothing while looking exactly like a press that missed.
+    local order, seen = {}, {}
+    local function consider(y)
+        if not seen[y] then seen[y] = true; order[#order + 1] = y end
+    end
     for y, r in ipairs(rows) do
+        if r:gsub('^%s+', ''):gsub('%s+$', '') == label then consider(y) end
+    end
+    for y, r in ipairs(rows) do
+        if r:find(label, 1, true) then consider(y) end
+    end
+    for _, y in ipairs(order) do
+        local r = rows[y]
         local s = r:find(label, 1, true)
         if s then
             local label_x = (s - 1) + math.floor(#label / 2)
@@ -270,7 +299,22 @@ function activate(label, opts)
             local tried = {}
             for _, x in ipairs(row_targets(r, label_x, lo, hi)) do
                 tried[#tried + 1] = tostring(x)
-                if click_verified(x, y - 1) then
+                -- A control that flips a FLAG changes neither the focus nor any
+                -- rendered row, and the tile buffer cannot refresh mid-script
+                -- anyway (see the NOTE below), so click_verified() calls every
+                -- such press a miss. It did: "Broker requested at depot" was
+                -- reported as not landing while trade_flags.trader_requested had
+                -- already gone true in the SAME invocation. Measured. When the
+                -- caller can say what success looks like, ask THAT instead of
+                -- asking a screen that is not allowed to answer.
+                local reacted
+                if opts.verify then
+                    click(x, y - 1)
+                    reacted = true
+                else
+                    reacted = click_verified(x, y - 1)
+                end
+                if reacted then
                     local ok = true
                     if opts.verify then ok = opts.verify() and true or false
                     elseif opts.expect then ok = focus():find(opts.expect) and true or false end
@@ -332,30 +376,42 @@ function dismiss_overlays()
     return cleared
 end
 
--- Click a BUILDING, avoiding tiles that units are standing on.
+-- SELECT a building. Not by clicking the map, because that does not work.
 --
--- Units take click priority over the building beneath them, so clicking a depot
--- with a dwarf (or a corpse - the dead are units too) on that tile opens the
--- unit sheet instead, and the building never gets selected. This cost a long
--- debugging session: four dwarves had died inside the trade depot, so every
--- tile of it was "occupied" and the depot became unclickable.
-function click_building(bld)
+-- A synthesised map click selects NOTHING in this DF. The same mechanism works
+-- on interface widgets -- `gui click Stocks` moves the focus from
+-- dwarfmode/Default to dwarfmode/Stocks, measured -- and on a map tile it does
+-- nothing at all: view_sheets.open stays false, the focus stays
+-- dwarfmode/Default, and this function used to return `clicked 93,104` and
+-- `true`. An agent was told its depot was open every time it asked, for as long
+-- as the verb has existed, and `dfk trade` has never once reached a caravan.
+--
+-- What DF does when a player clicks a building is open the BUILDING view sheet,
+-- and that panel is writable. Setting it renders the real sheet and reports
+-- dwarfmode/ViewSheets/BUILDING/TradeDepot/Items -- exactly what the focus gate
+-- in `dfk trade open` was always waiting for.
+--
+-- A happy side effect: the old version stepped around tiles with units on them,
+-- because a unit takes click priority over the building under it. Four dwarves
+-- once died inside the trade depot, every tile read as occupied, and the depot
+-- became unclickable. Nothing is clicked now, so that cannot happen again.
+function select_building(bld)
     if not bld then return false, 'no building given' end
-    local occupied = {}
-    for _, u in ipairs(df.global.world.units.active) do
-        if u.pos.z == bld.z then occupied[u.pos.x .. ',' .. u.pos.y] = true end
-    end
-    local cx = math.floor((bld.x1 + bld.x2) / 2)
-    local cy = math.floor((bld.y1 + bld.y2) / 2)
-    for x = bld.x1, bld.x2 do
-        for y = bld.y1, bld.y2 do
-            if not occupied[x .. ',' .. y] then
-                revealInDwarfmodeMap = dfhack.gui.revealInDwarfmodeMap
-                revealInDwarfmodeMap(xyz2pos(cx, cy, bld.z), true, true)
-                click(x - df.global.window_x, y - df.global.window_y)
-                return true, string.format('clicked %d,%d', x, y)
-            end
-        end
-    end
-    return false, 'every tile of that building has a unit or corpse on it'
+    local sheets = df.global.game.main_interface.view_sheets
+    -- Keep the camera on it. A player is watching this screen, and a sheet for
+    -- something off-screen is disorienting.
+    dfhack.gui.revealInDwarfmodeMap(
+        xyz2pos(math.floor((bld.x1 + bld.x2) / 2),
+                math.floor((bld.y1 + bld.y2) / 2), bld.z), true, true)
+    sheets.open = true
+    sheets.active_sheet = df.view_sheet_type.BUILDING
+    sheets.viewing_bldid = bld.id
+    sheets.active_id = bld.id
+    return true, string.format('selected building %d', bld.id)
+end
+
+-- The old name. Three callers use it and the INTENT never changed, only the
+-- mechanism, so they keep working and get a thing that actually selects.
+function click_building(bld)
+    return select_building(bld)
 end

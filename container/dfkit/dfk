@@ -830,7 +830,7 @@ trade_open() {
       *) echo "ERROR: the depot sheet did not open (focus: $f). Nothing was traded." >&2; return 1 ;;
     esac
     run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
-    run_lua dfkit/guipoke click "| Trade" 2>&1; sleep 0.8
+    run_lua dfkit/guipoke click "Trade" 2>&1; sleep 0.8
     run_lua dfkit/guipoke dismiss >/dev/null 2>&1; sleep 0.4
     f=$(run_lua dfkit/guipoke focus 2>/dev/null | tr -d '\r')
     if run_lua dfkit/istrading 2>/dev/null | grep -q 'TRADE OPEN'; then

@@ -311,6 +311,24 @@ async def main():
     focus_after = dfhack.strip(await dfhack.run('dfkit/guipoke', 'focus')).strip()
     check('and nothing was pressed: the game is still on the map',
           focus_after == 'dwarfmode/Default', focus_after)
+
+    # THE MAP CLICK IS DEAD, and this is the check that would have caught it.
+    #
+    # Selecting a building used to synthesise a map click: it reported
+    # `clicked 93,104` and selected NOTHING -- view_sheets.open stayed false and
+    # the focus stayed dwarfmode/Default -- so `dfk trade` has never once
+    # reached a caravan, and said so in words that read like the fortress's
+    # fault rather than the tool's. Nothing in this suite pressed a building, so
+    # nothing went red. Selecting now writes the BUILDING view sheet directly.
+    # An agent filed this from production; see /opt/JOURNAL.md 71.
+    said = dfhack.strip(await dfhack.run('dfkit/tradeopen')).strip()
+    picked = dfhack.strip(await dfhack.run('dfkit/guipoke', 'focus')).strip()
+    check('selecting the depot OPENS its sheet, rather than reporting that it did',
+          'ViewSheets/BUILDING/TradeDepot' in picked, f'{said[:60]} -> {picked}')
+    # Put the game back on the map: every check below this reads the screen.
+    await dfhack.run('lua', 'df.global.game.main_interface.view_sheets.open = false')
+    back = dfhack.strip(await dfhack.run('dfkit/guipoke', 'focus')).strip()
+    check('and the sheet is closed again afterwards', back == 'dwarfmode/Default', back)
     # ...and the halves of those verbs that only READ still answer, without a
     # lock and without stopping anybody's game.
     code, text = dfk_full('trade', 'status')
