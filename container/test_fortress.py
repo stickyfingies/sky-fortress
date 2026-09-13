@@ -114,9 +114,22 @@ def clock_owner_stub(owner):
     return state, server
 
 
-async def stub_r2():
+def stub_r2():
     """The private R2 bridge, as a local directory. Same shape as
-    scripts/local-container.py; inlined so this test runs on its own."""
+    scripts/local-container.py; inlined so this test runs on its own.
+
+    IN A THREAD, WITH ITS OWN LOOP, and for the second time in this file for
+    the same reason -- see clock_owner_stub, which records it first. Every verb
+    here is a blocking `subprocess.run`, so a server sharing this file's event
+    loop cannot answer while `dfk` is the thing asking. `dfk report` PUTs its
+    harness issue to this bridge; on the loop it waited out the whole timeout
+    and the check written to prove reports are filed failed with a urllib
+    traceback. Measured in the image: 8.1s to a TimeoutError on the loop,
+    0.1s and a 204 off it.
+
+    So: not `await stub_r2()`. The loop this test awaits on is the loop that
+    has to be free while a verb runs.
+    """
     root = Path('/tmp/test-r2-fortress')
 
     async def handler(request):
@@ -131,12 +144,24 @@ async def stub_r2():
             raise web.HTTPNotFound()
         return web.FileResponse(path)
 
-    app = web.Application(client_max_size=64 * 1024 * 1024)
-    app.router.add_route('*', '/{path:.*}', handler)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    await web.TCPSite(runner, '127.0.0.1', 8090).start()
-    return runner
+    ready = threading.Event()
+
+    def serve():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        app = web.Application(client_max_size=64 * 1024 * 1024)
+        app.router.add_route('*', '/{path:.*}', handler)
+        runner = web.AppRunner(app)
+        loop.run_until_complete(runner.setup())
+        loop.run_until_complete(web.TCPSite(runner, '127.0.0.1', 8090).start())
+        ready.set()
+        loop.run_forever()
+
+    threading.Thread(target=serve, daemon=True).start()
+    # A stub that never came up would fail every check that depends on it with
+    # a connection error, which reads like a bug in the thing being tested.
+    if not ready.wait(20):
+        raise RuntimeError('the stub R2 bridge never came up on 127.0.0.1:8090')
 
 
 async def load_fortress(folder):
@@ -166,7 +191,7 @@ async def main():
     # the default 022 the second one to touch a file cannot write it.
     os.umask(0o002)
 
-    await stub_r2()
+    stub_r2()
     save_root = saves.ROOT / saves.SAVE
     save_root.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fixture) as tar:
@@ -302,6 +327,25 @@ async def main():
     check('dfk report files a harness issue in diagnostic storage',
           len(reports) == 1 and json.loads(reports[0].read_text()).get('problem') == 'the probe filed this',
           filed.strip().splitlines()[:1])
+
+    # ...and the channel has to survive its own storage being down, because the
+    # agent most likely to meet an unreachable endpoint is the one already
+    # fighting the tooling, which is who this verb is for (JOURNAL 49, 69).
+    # Port 9 is discard: nothing listens, so the connection is refused at once.
+    kept = saves.ROOT / saves.HARNESS / 'harness-reports.md'
+    before = kept.stat().st_size if kept.exists() else 0
+    down = subprocess.run([DFK, 'report', 'the probe filed this with storage down'],
+                          capture_output=True, text=True, timeout=120,
+                          env={**os.environ, 'DIAGNOSTICS_URL': 'http://127.0.0.1:9'})
+    said = ' '.join((down.stdout + down.stderr).split())
+    check('dfk report keeps the report when diagnostic storage is unreachable',
+          down.returncode == 0 and 'kept in the container' in said and kept.exists()
+          and kept.stat().st_size > before
+          and 'the probe filed this with storage down' in kept.read_text(),
+          f'rc={down.returncode}: {said[:110]}')
+    # It used to hand the agent a urllib traceback, mid-turn, in the one verb
+    # that exists for when everything else is already going wrong.
+    check('and it does not hand the agent a traceback', 'Traceback' not in said, said[:110])
 
     # 2d. TIME MUST PASS -- and the verb must say so when it does not.
     #

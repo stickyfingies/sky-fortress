@@ -658,11 +658,42 @@ name = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ-
 base = os.environ.get("DIAGNOSTICS_URL", "http://diagnostics.internal").rstrip("/")
 request = urllib.request.Request(base + "/agent/" + name, data=json.dumps(document).encode(),
                                  headers={"Content-Type": "application/json"}, method="PUT")
-with urllib.request.urlopen(request, timeout=30) as response: response.read()
+try:
+    with urllib.request.urlopen(request, timeout=10) as response: response.read()
+except Exception as error:
+    # One line, not a traceback: this is read by an agent mid-turn.
+    sys.stderr.write("%s: %s\n" % (type(error).__name__, error))
+    sys.exit(1)
 print(name)
 ' "$msg" "$when" "$focus" "$st" 2>&1) || {
-        echo "ERROR: could not file the harness report: $result" >&2
-        return 1
+        # THE CHANNEL MUST NOT DEPEND ON THE NETWORK. This was a local append
+        # and could not fail; as a PUT to the diagnostics bridge it can -- and
+        # the agent most likely to meet an unreachable endpoint is the one
+        # already fighting the tooling, which is exactly who this verb is for
+        # (JOURNAL 49). So an upload that fails keeps the report in the
+        # container instead of throwing it away, and says which happened.
+        local kept="$HARNESS/harness-reports.md"
+        {
+            printf '\n---\n\n## %s\n\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
+            [ -n "$when" ] && printf -- '- **when:** %s\n' "$when"
+            [ -n "$focus" ] && printf -- '- **screen:** `%s`\n' "$focus"
+            printf -- '- **status:** unreviewed (diagnostic storage unreachable: %s)\n\n' \
+                   "$(printf '%s' "$result" | tail -1)"
+            printf '%s\n' "$msg"
+            if printf '%s' "$st" | grep -q 'KEEP FAILING'; then
+                printf '\n<details><summary>what was failing at the time</summary>\n\n```\n%s\n```\n</details>\n' "$st"
+            fi
+        } >> "$kept" 2>/dev/null || {
+            echo "ERROR: the report reached neither diagnostic storage nor $kept." >&2
+            echo "       What you wrote is lost. Say it in your turn report instead." >&2
+            return 1
+        }
+        echo "Diagnostic storage could not be reached, so this was kept in the container"
+        echo "at $kept, where a builder can still find it."
+        echo "Nobody is reading it while you play, and nothing about the harness will"
+        echo "change during this game. Do not wait for a reply and do not file it again."
+        echo "Carry on and work around the problem as best you can."
+        return 0
     }
     # The wording matters more than the mechanism.
     echo "Filed as $result."
